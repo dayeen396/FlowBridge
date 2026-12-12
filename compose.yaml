@@ -5,12 +5,12 @@ services:
     environment:
       API_PROXY_URL: http://api:8000
     ports:
-      - "127.0.0.1:${FLOWBRIDGE_FRONTEND_PORT:-5173}:5173"
+      - "127.0.0.1:${FLOWBRIDGE_FRONTEND_PORT:-5173}:80"
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -53,6 +53,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       FLOWBRIDGE_SECRET_KEY: ${FLOWBRIDGE_SECRET_KEY:-local-dev-only-change-this-secret}
       FLOWBRIDGE_RUN_TIMEOUT_SECONDS: ${FLOWBRIDGE_RUN_TIMEOUT_SECONDS:-3600}
+      FLOWBRIDGE_ALLOW_PRIVATE_URLS: ${FLOWBRIDGE_ALLOW_PRIVATE_URLS:-false}
     depends_on:
       api:
         condition: service_healthy
@@ -86,6 +87,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    profiles: ["demo"]
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:${FLOWBRIDGE_MAILPIT_PORT:-8025}:8025"
 
 volumes:
   postgres_data:

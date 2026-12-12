@@ -56,6 +56,12 @@ Install Docker Desktop (or Docker Engine with the Compose plugin), then run from
 docker compose up --build
 ```
 
+To also start a local Mailpit inbox at <http://localhost:8025> for testing **Send Email** nodes (SMTP host `mailpit`, port `1025`, STARTTLS off):
+
+```bash
+docker compose --profile demo up --build
+```
+
 The first API startup applies the Alembic migrations before serving requests. Once healthy:
 
 * Frontend: <http://localhost:5173>
