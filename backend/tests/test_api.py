@@ -1,11 +1,12 @@
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
 
-from app.database import User, get_db
-from app.main import app, get_current_user
+from app.database import User, WorkflowRecord, get_db
+from app.main import WEBHOOK_MAX_BODY_BYTES, app, get_current_user
 
 
 def test_health_is_available_at_root_and_api_prefix():
@@ -34,6 +35,7 @@ def test_workflow_routes_require_a_signed_in_user():
         ("GET", "/api/workflows/00000000-0000-0000-0000-000000000001", None),
         ("PUT", "/api/workflows/00000000-0000-0000-0000-000000000001", {"version": 1, "schema_version": 1, "name": "Demo", "nodes": [{"id": "trigger", "type": "manual_trigger", "name": "Manual"}], "edges": []}),
         ("DELETE", "/api/workflows/00000000-0000-0000-0000-000000000001", None),
+        ("PATCH", "/api/workflows/00000000-0000-0000-0000-000000000001/active", {"is_active": False}),
         ("POST", "/api/workflows/00000000-0000-0000-0000-000000000001/run", {}),
         ("GET", "/api/workflows/00000000-0000-0000-0000-000000000001/executions", None),
         ("POST", "/api/workflows/00000000-0000-0000-0000-000000000001/webhook-token/rotate", None),
@@ -192,3 +194,136 @@ def test_create_credential_rejects_invalid_payloads(payload):
         app.dependency_overrides.pop(get_current_user, None)
 
     assert response.status_code == 422
+
+
+def _webhook_workflow_record(user_id):
+    now = datetime.now(timezone.utc)
+    return WorkflowRecord(
+        id=uuid4(),
+        user_id=user_id,
+        name="Webhook Demo",
+        description="",
+        definition={
+            "schema_version": 1,
+            "name": "Webhook Demo",
+            "description": "",
+            "nodes": [{"id": "trigger", "type": "webhook", "name": "Webhook", "params": {"http_method": "POST"}}],
+            "edges": [],
+        },
+        schema_version=1,
+        version=1,
+        is_active=True,
+        webhook_token="secret-webhook-token",
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def test_patch_workflow_active_toggles_state_for_owner():
+    user = User(id=uuid4(), github_id=1, login="alice")
+    record = _webhook_workflow_record(user.id)
+
+    class FakeDatabase:
+        def scalar(self, _query):
+            return record
+
+        def commit(self):
+            pass
+
+        def refresh(self, _record):
+            pass
+
+    def override_db():
+        yield FakeDatabase()
+
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = override_db
+    try:
+        pause = TestClient(app).patch(f"/api/workflows/{record.id}/active", json={"is_active": False})
+        assert pause.status_code == 200
+        assert pause.json()["is_active"] is False
+
+        activate = TestClient(app).patch(f"/api/workflows/{record.id}/active", json={"is_active": True})
+        assert activate.status_code == 200
+        assert activate.json()["is_active"] is True
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_patch_workflow_active_returns_404_for_missing_or_unowned_workflow():
+    user = User(id=uuid4(), github_id=1, login="alice")
+
+    class EmptyDatabase:
+        def scalar(self, _query):
+            return None
+
+    def override_db():
+        yield EmptyDatabase()
+
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = override_db
+    try:
+        response = TestClient(app).patch(f"/api/workflows/{uuid4()}/active", json={"is_active": False})
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 404
+
+
+def test_webhook_route_rejects_bodies_over_1mb_limit():
+    record = _webhook_workflow_record(uuid4())
+
+    class FakeDatabase:
+        def scalar(self, _query):
+            return record
+
+    def override_db():
+        yield FakeDatabase()
+
+    oversized = b'{"data":"' + (b"x" * WEBHOOK_MAX_BODY_BYTES) + b'"}'
+    app.dependency_overrides[get_db] = override_db
+    try:
+        response = TestClient(app).post(
+            "/api/hooks/secret-webhook-token",
+            content=oversized,
+            headers={"Content-Type": "application/json"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_webhook_route_accepts_valid_body_within_1mb_limit(monkeypatch):
+    record = _webhook_workflow_record(uuid4())
+    queued = []
+
+    class FakeDatabase:
+        def scalar(self, _query):
+            return record
+
+        def add(self, execution):
+            self.execution = execution
+
+        def commit(self):
+            pass
+
+        def refresh(self, execution):
+            execution.id = uuid4()
+
+    def override_db():
+        yield FakeDatabase()
+
+    monkeypatch.setattr("app.main.celery_app.send_task", lambda name, args: queued.append((name, args)))
+    app.dependency_overrides[get_db] = override_db
+    try:
+        response = TestClient(app).post("/api/hooks/secret-webhook-token", json={"hello": "world"})
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 202
+    assert "execution_id" in response.json()
+    assert len(queued) == 1

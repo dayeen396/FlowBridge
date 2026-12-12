@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -44,6 +45,7 @@ from app.mcp_client import discover_tools
 from app.worker import celery_app
 
 logger = logging.getLogger("flowbridge.api")
+WEBHOOK_MAX_BODY_BYTES = 1_048_576  # 1 MiB
 
 app = FastAPI(title="FlowBridge API", version="0.1.0")
 app.add_middleware(
@@ -60,6 +62,11 @@ api = APIRouter(prefix="/api")
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     data: dict[str, Any] | None = None
+
+
+class ActiveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_active: bool
 
 
 class CredentialRequest(BaseModel):
@@ -94,6 +101,7 @@ async def http_error_handler(_request: Request, exc: StarletteHTTPException) -> 
             401: "UNAUTHORIZED",
             404: "NOT_FOUND",
             409: "VERSION_CONFLICT",
+            413: "PAYLOAD_TOO_LARGE",
             422: "VALIDATION_ERROR",
             502: "OAUTH_ERROR",
             503: "SERVICE_UNAVAILABLE",
@@ -496,6 +504,27 @@ def delete_workflow(
     return Response(status_code=204)
 
 
+@api.patch("/workflows/{workflow_id}/active", tags=["workflows"])
+def set_workflow_active(
+    workflow_id: UUID,
+    payload: ActiveRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    record = db.scalar(
+        select(WorkflowRecord).where(
+            WorkflowRecord.id == workflow_id,
+            WorkflowRecord.user_id == user.id,
+        )
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="workflow not found")
+    record.is_active = payload.is_active
+    db.commit()
+    db.refresh(record)
+    return _public_workflow(record, include_definition=True)
+
+
 @api.post("/workflows/{workflow_id}/run", status_code=202, tags=["executions"])
 def run_workflow(
     workflow_id: UUID,
@@ -563,6 +592,30 @@ def _enqueue_execution(db: Session, execution: ExecutionRecord, user_id: UUID) -
         raise HTTPException(status_code=503, detail="execution could not be queued") from None
 
 
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail={"code": "PAYLOAD_TOO_LARGE", "message": "webhook body exceeds 1 MB limit"},
+                )
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "PAYLOAD_TOO_LARGE", "message": "webhook body exceeds 1 MB limit"},
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @api.api_route("/hooks/{token}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], status_code=202, tags=["triggers"])
 async def webhook_trigger(token: str, request: Request, db: Session = Depends(get_db)) -> dict[str, str]:
     workflow_record = db.scalar(select(WorkflowRecord).where(WorkflowRecord.webhook_token == token, WorkflowRecord.is_active.is_(True)))
@@ -575,11 +628,14 @@ async def webhook_trigger(token: str, request: Request, db: Session = Depends(ge
     allowed_method = trigger.params.get("http_method", "POST")
     if request.method != allowed_method:
         raise HTTPException(status_code=405, detail=f"webhook only accepts {allowed_method}", headers={"Allow": allowed_method})
-    try:
-        raw_body = await request.body()
-        body_data = await request.json() if raw_body else {}
-    except (ValueError, UnicodeDecodeError):
-        body_data = raw_body.decode("utf-8", errors="replace")
+    raw_body = await _read_bounded_body(request, WEBHOOK_MAX_BODY_BYTES)
+    if not raw_body:
+        body_data: Any = {}
+    else:
+        try:
+            body_data = json.loads(raw_body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            body_data = raw_body.decode("utf-8", errors="replace")
     payload = TriggerPayload(type=TriggerType.WEBHOOK, data={
         "method": request.method,
         "headers": dict(request.headers),

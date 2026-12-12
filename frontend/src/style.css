@@ -2727,9 +2727,15 @@ p {
   gap: 5px;
 }
 
-.workflow-card-meta .tiny-green-dot {
+.workflow-card-meta .tiny-green-dot,
+.workflow-card-meta .tiny-paused-dot {
   width: 5px;
   height: 5px;
+  border-radius: 50%;
+}
+
+.workflow-card-meta .tiny-paused-dot {
+  background: #94a3b8;
 }
 
 .workflow-card-delete {
@@ -3388,6 +3394,25 @@ p {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+.webhook-chip.is-paused code {
+  opacity: 0.6;
+}
+
+.webhook-chip button.webhook-state {
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.webhook-chip button.webhook-state.active {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.webhook-chip button.webhook-state.paused {
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 .schema-object {
