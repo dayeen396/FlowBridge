@@ -345,7 +345,7 @@ def github_callback(
 
 
 @api.post("/auth/logout", status_code=204, tags=["auth"])
-def logout(request: Request) -> Response:
+def logout(request: Request, _user: User = Depends(get_current_user)) -> Response:
     request.session.clear()
     return Response(status_code=204)
 
@@ -631,8 +631,21 @@ def list_credentials(db: Session = Depends(get_db), user: User = Depends(get_cur
 
 @api.post("/credentials", status_code=201, tags=["credentials"])
 def create_credential(payload: CredentialRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, str]:
-    if not payload.name.strip() or payload.type != "smtp":
-        raise HTTPException(status_code=422, detail="credential name is required and type must be smtp")
+    if not payload.name.strip():
+        raise HTTPException(status_code=422, detail="credential name is required")
+    if payload.type == "mcp_auth":
+        token = payload.data.get("bearer_token")
+        headers = payload.data.get("headers")
+        has_token = isinstance(token, str) and bool(token.strip())
+        has_headers = isinstance(headers, dict) and bool(headers) and all(
+            isinstance(key, str) and key.strip() and isinstance(value, str)
+            for key, value in headers.items()
+        )
+        if not has_token and not has_headers:
+            raise HTTPException(
+                status_code=422,
+                detail="mcp_auth credential requires a bearer_token or headers",
+            )
     record = CredentialRecord(user_id=user.id, name=payload.name.strip(), type=payload.type, data_encrypted=encrypt_credential(payload.data))
     db.add(record)
     try:
