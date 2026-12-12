@@ -25,6 +25,8 @@ from app.contracts import (
     NodeType,
     TriggerPayload,
     TriggerType,
+    ValidationIssue,
+    Workflow,
     WorkflowValidationError,
     node_catalog,
     parse_workflow,
@@ -398,6 +400,115 @@ def list_workflows(
     }
 
 
+def _is_expression(value: Any) -> bool:
+    return isinstance(value, str) and ("{{" in value or "}}" in value)
+
+
+def _parse_uuid(value: Any) -> UUID | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _validate_workflow_references(workflow: Workflow, db: Session, user_id: UUID) -> None:
+    email_nodes = [n for n in workflow.nodes if n.type == NodeType.SEND_EMAIL]
+    mcp_nodes = [n for n in workflow.nodes if n.type == NodeType.MCP_TOOL]
+    if not email_nodes and not mcp_nodes:
+        return
+
+    cred_ids = {
+        parsed
+        for n in email_nodes
+        if not _is_expression(n.params.get("credential_id"))
+        for parsed in [_parse_uuid(n.params.get("credential_id"))]
+        if parsed is not None
+    }
+    server_ids = {
+        parsed
+        for n in mcp_nodes
+        if not _is_expression(n.params.get("server_id"))
+        for parsed in [_parse_uuid(n.params.get("server_id"))]
+        if parsed is not None
+    }
+
+    owned_smtp_ids: set[UUID] = set()
+    if cred_ids:
+        owned_smtp_ids = set(
+            db.scalars(
+                select(CredentialRecord.id).where(
+                    CredentialRecord.id.in_(cred_ids),
+                    CredentialRecord.user_id == user_id,
+                    CredentialRecord.type == "smtp",
+                )
+            ).all()
+        )
+
+    owned_servers: dict[UUID, MCPServerRecord] = {}
+    if server_ids:
+        owned_servers = {
+            record.id: record
+            for record in db.scalars(
+                select(MCPServerRecord).where(
+                    MCPServerRecord.id.in_(server_ids),
+                    MCPServerRecord.user_id == user_id,
+                )
+            ).all()
+        }
+
+    issues: list[ValidationIssue] = []
+    for node in email_nodes:
+        cred_raw = node.params.get("credential_id")
+        if _is_expression(cred_raw):
+            continue
+        cred_uuid = _parse_uuid(cred_raw)
+        if cred_uuid is None or cred_uuid not in owned_smtp_ids:
+            issues.append(
+                ValidationIssue(
+                    "MISSING_CREDENTIAL",
+                    f"'{node.name}' references an unavailable SMTP credential",
+                    node_id=node.id,
+                )
+            )
+
+    for node in mcp_nodes:
+        server_raw = node.params.get("server_id")
+        if _is_expression(server_raw):
+            continue
+        server_uuid = _parse_uuid(server_raw)
+        if server_uuid is None or server_uuid not in owned_servers:
+            issues.append(
+                ValidationIssue(
+                    "MISSING_MCP_SERVER",
+                    f"'{node.name}' references an unavailable MCP server",
+                    node_id=node.id,
+                )
+            )
+            continue
+        tool_raw = node.params.get("tool_name")
+        if _is_expression(tool_raw):
+            continue
+        server = owned_servers[server_uuid]
+        cached_tools = {
+            tool.get("name")
+            for tool in (server.tools_cache or [])
+            if isinstance(tool, dict)
+        }
+        if not isinstance(tool_raw, str) or not tool_raw.strip() or tool_raw not in cached_tools:
+            issues.append(
+                ValidationIssue(
+                    "UNKNOWN_MCP_TOOL",
+                    f"'{node.name}' references tool '{tool_raw or ''}' which is not cached on MCP server '{server.name}'",
+                    node_id=node.id,
+                )
+            )
+
+    if issues:
+        raise WorkflowValidationError(issues)
+
+
 @api.post("/workflows", status_code=201, tags=["workflows"])
 def create_workflow(
     definition: dict[str, Any],
@@ -405,6 +516,7 @@ def create_workflow(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     workflow = parse_workflow(definition)
+    _validate_workflow_references(workflow, db, user.id)
     record = WorkflowRecord(
         user_id=user.id,
         name=workflow.name,
@@ -453,6 +565,7 @@ def update_workflow(
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise HTTPException(status_code=422, detail="body must include a positive integer version")
     workflow = parse_workflow(definition)
+    _validate_workflow_references(workflow, db, user.id)
     record = db.scalar(
         update(WorkflowRecord)
         .where(
@@ -541,6 +654,7 @@ def run_workflow(
     if workflow_record is None:
         raise HTTPException(status_code=404, detail="workflow not found")
     workflow = parse_workflow(workflow_record.definition)
+    _validate_workflow_references(workflow, db, user.id)
     trigger = next(node for node in workflow.nodes if NODE_TYPE_SPECS[node.type].is_trigger)
     if trigger.type != NodeType.MANUAL_TRIGGER:
         raise HTTPException(status_code=422, detail="workflow does not have a manual trigger")
