@@ -75,7 +75,10 @@ function WorkflowCard({ workflow, onOpen, onDelete }) {
         <h3>{workflow.name}</h3>
         <p>{workflow.description || "A clean canvas ready for your next automation."}</p>
         <div className="workflow-card-meta">
-          <span><span className="tiny-green-dot" /> Draft</span>
+          <span>
+            <span className={workflow.is_active === false ? "tiny-paused-dot" : "tiny-green-dot"} />
+            {workflow.is_active === false ? "Paused" : "Active"}
+          </span>
           <span>{formatUpdated(workflow.updated_at)}</span>
           <span>v{workflow.version}</span>
         </div>
