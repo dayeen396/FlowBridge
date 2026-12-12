@@ -15,6 +15,7 @@ import {
   Braces,
   Check,
   CircleHelp,
+  Clock3,
   GitBranch,
   Globe2,
   LoaderCircle,
@@ -309,11 +310,15 @@ function SchemaArgumentField({ name, schema = {}, value, onChange }) {
   return <label className="field"><span>{label}</span>{schema.format === "textarea" || schema.description?.length > 100 ? <textarea rows={3} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /> : <input type="text" value={value ?? ""} onChange={(event) => onChange(event.target.value)} />}{schema.description && <small>{schema.description}</small>}</label>;
 }
 
-function NodeInspector({ node, onUpdate, onDelete, invalidFields, onValidityChange, credentials, onManageCredentials, mcpServers, onManageMcpServers }) {
+function NodeInspector({ node, onUpdate, onDelete, invalidFields, onValidityChange, credentials, onManageCredentials, mcpServers, onManageMcpServers, onCopyExpression }) {
   const spec = node.data.spec;
   const properties = spec?.params_schema?.properties ?? {};
   const selectedServer = mcpServers.find((server) => server.id === node.data.params.server_id);
   const selectedTool = selectedServer?.tools_cache?.find((tool) => tool.name === node.data.params.tool_name);
+  const toolProperties = selectedTool?.input_schema?.properties ?? {};
+  const hasToolProperties = Object.keys(toolProperties).length > 0;
+  const [rawArgsMode, setRawArgsMode] = useState(false);
+  const showRawArgs = !hasToolProperties || rawArgsMode;
   return (
     <aside className="inspector">
       <div className="inspector-header">
@@ -328,6 +333,7 @@ function NodeInspector({ node, onUpdate, onDelete, invalidFields, onValidityChan
           <span className={`category-dot ${node.data.category}`} />
           {spec?.label ?? node.data.nodeType}
         </div>
+        {node.data.validationError && <p className="inline-error">{node.data.validationError}</p>}
         <label className="field">
           <span>Node name</span>
           <input value={node.data.name} onChange={(event) => onUpdate({ name: event.target.value })} />
@@ -356,8 +362,55 @@ function NodeInspector({ node, onUpdate, onDelete, invalidFields, onValidityChan
             onValidityChange={(fieldName, invalid) => onValidityChange(`${node.id}:${fieldName}`, invalid)}
           />
         ))}
-        {node.data.nodeType === "mcp_tool" && selectedTool && <div className="tool-arguments"><div className="divider-label"><span>Tool arguments</span></div>{Object.entries(selectedTool.input_schema?.properties ?? {}).map(([argName, schema]) => <SchemaArgumentField key={`${selectedServer.id}:${selectedTool.name}:${argName}`} name={argName} schema={schema} value={node.data.params.arguments?.[argName] ?? schemaDefault(schema)} onChange={(value) => onUpdate({ params: { ...node.data.params, arguments: { ...(node.data.params.arguments ?? {}), [argName]: value } } })} />)}</div>}
+        {node.data.nodeType === "mcp_tool" && selectedTool && (
+          <div className="tool-arguments">
+            <div className="divider-label tool-args-header">
+              <span>Tool arguments</span>
+              {hasToolProperties && (
+                <button
+                  type="button"
+                  className="text-toggle"
+                  onClick={() => setRawArgsMode((current) => !current)}
+                >
+                  {rawArgsMode ? "Form view" : "Raw JSON"}
+                </button>
+              )}
+            </div>
+            {showRawArgs ? (
+              <JsonField
+                key={`${node.id}:${selectedServer?.id}:${selectedTool.name}:raw-args`}
+                name="arguments"
+                label="Arguments"
+                value={node.data.params.arguments ?? {}}
+                onChange={(parsed) => onUpdate({ params: { ...node.data.params, arguments: parsed } })}
+                onValidityChange={(fieldName, invalid) => onValidityChange(`${node.id}:${fieldName}`, invalid)}
+              />
+            ) : (
+              Object.entries(toolProperties).map(([argName, schema]) => (
+                <SchemaArgumentField
+                  key={`${selectedServer.id}:${selectedTool.name}:${argName}`}
+                  name={argName}
+                  schema={schema}
+                  value={node.data.params.arguments?.[argName] ?? schemaDefault(schema)}
+                  onChange={(value) => onUpdate({ params: { ...node.data.params, arguments: { ...(node.data.params.arguments ?? {}), [argName]: value } } })}
+                />
+              ))
+            )}
+          </div>
+        )}
         {Object.keys(properties).length === 0 && <p className="muted-copy">This node has no configurable parameters.</p>}
+        {node.data.category !== "trigger" && (
+          <div className="expression-helper">
+            <span className="expression-helper-label">Expressions (click to copy)</span>
+            <div className="expression-chips">
+              {["{{ item }}", "{{ trigger }}", "{{ execution.id }}"].map((expr) => (
+                <button key={expr} type="button" className="expression-chip" onClick={() => onCopyExpression(expr)}>
+                  {expr}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="divider-label"><span>Execution</span></div>
         <label className="field">
           <span>Timeout · seconds</span>
@@ -418,6 +471,9 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
   const [mcpDialog, setMcpDialog] = useState(false);
   const [mcpSaving, setMcpSaving] = useState(false);
   const [mcpForm, setMcpForm] = useState({ name: "", url: "", transport: "streamable_http", bearer_token: "" });
+  const [historyDialog, setHistoryDialog] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyItems, setHistoryItems] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -465,6 +521,16 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
     const timeout = window.setTimeout(() => setNotice(null), 6000);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const onBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
   const invalidFields = Object.keys(jsonValidity).filter((key) => jsonValidity[key]);
@@ -532,7 +598,7 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
   function updateSelected(patch) {
     if (!selectedId) return;
     setNodes((current) => current.map((node) => (
-      node.id === selectedId ? { ...node, data: { ...node.data, ...patch } } : node
+      node.id === selectedId ? { ...node, data: { ...node.data, ...patch, validationError: "" } } : node
     )));
     setDirty(true);
   }
@@ -550,6 +616,21 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
     setJsonValidity((current) => ({ ...current, [name]: invalid }));
   }, []);
 
+  function applyValidationErrors(error) {
+    const byNode = new Map();
+    for (const issue of error?.issues ?? []) {
+      if (issue.node_id && !byNode.has(issue.node_id)) {
+        byNode.set(issue.node_id, issue.message ?? issue.msg ?? issue.code);
+      }
+    }
+    setNodes((current) => current.map((node) => ({
+      ...node,
+      data: { ...node.data, validationError: byNode.get(node.id) ?? "" },
+    })));
+    const firstOffending = [...byNode.keys()][0];
+    if (firstOffending) setSelectedId(firstOffending);
+  }
+
   async function persistWorkflow() {
     if (invalidFields.length) throw new Error("Fix invalid JSON fields before saving.");
     if (record && !dirty) return record;
@@ -565,10 +646,12 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
       setRecord(saved);
       setName(saved.name);
       setDescription(saved.description ?? "");
+      setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, validationError: "" } })));
       setDirty(false);
       setNotice({ kind: "success", text: "Workflow saved" });
       return saved;
     } catch (error) {
+      applyValidationErrors(error);
       setNotice({ kind: "error", text: getErrorMessage(error) });
       throw error;
     } finally {
@@ -592,9 +675,29 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
       const queued = await apiRequest(`/workflows/${saved.id}/run`, { method: "POST" });
       onOpenRun(queued.execution_id, saved.id);
     } catch (error) {
+      applyValidationErrors(error);
       if (error.message !== notice?.text) setNotice({ kind: "error", text: getErrorMessage(error) });
     } finally {
       setRunning(false);
+    }
+  }
+
+  function handleBack() {
+    if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    onBack();
+  }
+
+  async function openHistory() {
+    if (!record) return;
+    setHistoryDialog(true);
+    setHistoryLoading(true);
+    try {
+      const response = await apiRequest(`/workflows/${record.id}/executions?limit=25`);
+      setHistoryItems(response.items ?? []);
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
@@ -703,7 +806,7 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
     <div className="editor-page">
       <header className="editor-topbar">
         <div className="editor-brand">
-          <button className="icon-button back-button" onClick={onBack} aria-label="Back to workflows"><ArrowLeft size={18} /></button>
+          <button className="icon-button back-button" onClick={handleBack} aria-label="Back to workflows"><ArrowLeft size={18} /></button>
           <span className="brand-mark small">F</span>
           <span className="brand-word">flow<span>bridge</span></span>
           <span className="crumb-separator">/</span>
@@ -719,6 +822,9 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
           </span>
         </div>
         <div className="editor-actions">
+          {record?.id && (
+            <button className="button secondary save-button" onClick={openHistory}><Clock3 size={16} /><span>History</span></button>
+          )}
           <button className="button secondary save-button" onClick={() => setMcpDialog(true)}><PlugZap size={16} /><span>MCP servers</span></button>
           <button className="button secondary save-button" onClick={saveWorkflow} disabled={saving || invalidFields.length > 0}>
             {saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
@@ -822,6 +928,10 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
             onManageCredentials={() => setCredentialDialog(true)}
             mcpServers={mcpServers}
             onManageMcpServers={() => setMcpDialog(true)}
+            onCopyExpression={async (expr) => {
+              await navigator.clipboard.writeText(expr);
+              setNotice({ kind: "success", text: `Copied ${expr}` });
+            }}
           />
         )}
       </div>
@@ -870,6 +980,34 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
           </form>
           <div className="divider-label"><span>Connected servers</span></div>
           <div className="mcp-server-list">{mcpServers.length === 0 ? <p className="muted-copy">No MCP servers connected yet.</p> : mcpServers.map((server) => <div className="mcp-server-row" key={server.id}><div><strong>{server.name}</strong><small>{server.transport} · {server.tools_cache.length} tools</small><div className="mcp-tool-names">{server.tools_cache.map((tool) => tool.name).join(", ")}</div></div><button className="button secondary compact" type="button" onClick={() => refreshMcpServer(server.id)}>Refresh</button><button className="danger-quiet" type="button" onClick={() => deleteMcpServer(server.id)}>Delete</button></div>)}</div>
+        </div>
+      </div>}
+      {historyDialog && <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryDialog(false); }}>
+        <div className="dialog-card mcp-dialog" role="dialog" aria-modal="true" aria-label="Workflow execution history">
+          <div className="dialog-heading"><div><span className="panel-kicker">EXECUTIONS</span><h2>Run history</h2></div><button type="button" className="icon-button" onClick={() => setHistoryDialog(false)} aria-label="Close"><X size={17} /></button></div>
+          {historyLoading ? (
+            <p className="muted-copy"><LoaderCircle className="spin" size={15} /> Loading runs…</p>
+          ) : historyItems.length === 0 ? (
+            <p className="muted-copy">No executions recorded for this workflow yet.</p>
+          ) : (
+            <div className="history-list">
+              {historyItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="history-row"
+                  onClick={() => { setHistoryDialog(false); onOpenRun(item.id, record.id); }}
+                >
+                  <span className={`run-status ${item.status}`}>{item.status}</span>
+                  <span className="history-meta">
+                    <strong>{item.trigger_type} trigger</strong>
+                    <small>{new Date(item.queued_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
+                  </span>
+                  <span className="history-id">{item.id.slice(0, 8)}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>}
       {notice && <div className={`toast ${notice.kind}`} role="status">{notice.kind === "success" ? <Check size={16} /> : <CircleHelp size={16} />}{notice.text}</div>}
