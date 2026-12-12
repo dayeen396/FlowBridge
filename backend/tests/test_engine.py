@@ -555,3 +555,53 @@ def test_http_request_allows_private_urls_when_operator_override_enabled(monkeyp
 
     assert result.status == ExecutionStatus.SUCCESS
     assert result.outputs["request"]["main"].first()["body"] == {"local": True}
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "{{ item.name",
+        "item.name }}",
+        "{{ item.123 }}",
+        "{{ __import__('os') }}",
+        "{{ secrets.api_key }}",
+    ],
+)
+def test_expression_rejects_malformed_or_disallowed_paths(expr):
+    workflow = graph(
+        [node("start", "manual_trigger"), node("shape", "data_processing", {"fields": {"bad": expr}})],
+        [edge("e1", "start", "shape")],
+    )
+
+    result = run(workflow, {"type": "manual", "data": {"name": "Ava"}})
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.node_results["shape"].error.code == ErrorCode.EXPRESSION_ERROR
+
+
+def test_expression_returns_none_or_empty_string_for_missing_nested_paths():
+    workflow = graph(
+        [
+            node("start", "manual_trigger"),
+            node(
+                "shape",
+                "data_processing",
+                {
+                    "fields": {
+                        "missing_key": "{{ item.user.email }}",
+                        "missing_index": "{{ item.items[9] }}",
+                        "greeting": "Hi {{ item.user.name }}!",
+                    }
+                },
+            ),
+        ],
+        [edge("e1", "start", "shape")],
+    )
+
+    result = run(workflow, {"type": "manual", "data": {"items": ["a"]}})
+
+    assert result.status == ExecutionStatus.SUCCESS
+    output = result.outputs["shape"]["main"].first()
+    assert output["missing_key"] is None
+    assert output["missing_index"] is None
+    assert output["greeting"] == "Hi !"
