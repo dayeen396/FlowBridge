@@ -91,6 +91,12 @@ pip install -r requirements.txt
 python -m pytest
 ```
 
+To run the end-to-end webhook smoke test against a running Compose stack:
+
+```bash
+python3 scripts/e2e_compose.py
+```
+
 ## Step 4 frontend
 
 The editor is available at <http://localhost:5173> when the Compose stack is running. Sign in with the configured
