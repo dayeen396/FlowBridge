@@ -681,6 +681,20 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
     }
   }
 
+  async function toggleWorkflowActive() {
+    if (!record) return;
+    try {
+      const updated = await apiRequest(`/workflows/${record.id}/active`, {
+        method: "PATCH",
+        body: { is_active: !record.is_active },
+      });
+      setRecord((current) => ({ ...current, is_active: updated.is_active }));
+      setNotice({ kind: "success", text: updated.is_active ? "Webhook activated" : "Webhook paused" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
   if (loading) {
     return <div className="center-state"><LoaderCircle className="spin" size={22} /> Loading workflow…</div>;
   }
@@ -746,8 +760,16 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
           <div className="canvas-toolbar">
             <button className="canvas-tool active"><span className="canvas-tool-dot" /> Workflow</button>
             <div className="canvas-toolbar-right">
-              {record?.webhook_url && nodes.some((node) => node.data.nodeType === "webhook") && <div className="webhook-chip">
-                <span>Webhook</span><code>{window.location.origin}{record.webhook_url}</code>
+              {record?.webhook_url && nodes.some((node) => node.data.nodeType === "webhook") && <div className={`webhook-chip ${record.is_active ? "" : "is-paused"}`}>
+                <button
+                  type="button"
+                  className={`webhook-state ${record.is_active ? "active" : "paused"}`}
+                  onClick={toggleWorkflowActive}
+                  title={record.is_active ? "Pause webhook" : "Activate webhook"}
+                >
+                  {record.is_active ? "Active" : "Paused"}
+                </button>
+                <code>{window.location.origin}{record.webhook_url}</code>
                 <button type="button" onClick={async () => { await navigator.clipboard.writeText(`${window.location.origin}${record.webhook_url}`); setNotice({ kind: "success", text: "Webhook URL copied" }); }}>Copy URL</button>
                 <button type="button" onClick={rotateWebhookToken}>Rotate</button>
               </div>}
