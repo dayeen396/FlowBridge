@@ -33,7 +33,7 @@ function WorkflowNode({ data, selected }) {
   const outputs = data.spec?.outputs ?? ["main"];
 
   return (
-    <article className={`flow-node ${data.category ?? "action"} ${selected ? "selected" : ""}`}>
+    <article className={`flow-node ${data.category ?? "action"} ${selected ? "selected" : ""} ${data.validationError ? "has-error" : ""}`}>
       {data.category !== "trigger" && (
         <Handle className="flow-handle target-handle" type="target" position={Position.Left} id="main" />
       )}
@@ -43,7 +43,7 @@ function WorkflowNode({ data, selected }) {
         {data.category === "trigger" && <span className="trigger-pill">START</span>}
       </div>
       <div className="flow-node-name">{data.name || "Untitled node"}</div>
-      <div className="flow-node-summary" title={summary}>{summary}</div>
+      <div className="flow-node-summary" title={data.validationError || summary}>{data.validationError || summary}</div>
       <div className="flow-node-footer">
         <span>{outputs.length > 1 ? `${outputs.length} branches` : "1 output"}</span>
         {outputs.length > 1 && <span className="branch-labels">true · false</span>}

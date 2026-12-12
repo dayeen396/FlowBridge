@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Workflow as WorkflowIcon,
+  X,
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
 import RunPage from "./RunPage";
@@ -75,7 +76,10 @@ function WorkflowCard({ workflow, onOpen, onDelete }) {
         <h3>{workflow.name}</h3>
         <p>{workflow.description || "A clean canvas ready for your next automation."}</p>
         <div className="workflow-card-meta">
-          <span><span className="tiny-green-dot" /> Draft</span>
+          <span>
+            <span className={workflow.is_active === false ? "tiny-paused-dot" : "tiny-green-dot"} />
+            {workflow.is_active === false ? "Paused" : "Active"}
+          </span>
           <span>{formatUpdated(workflow.updated_at)}</span>
           <span>v{workflow.version}</span>
         </div>
@@ -98,6 +102,7 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const loadWorkflows = useCallback(async () => {
     setLoading(true);
@@ -140,7 +145,7 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
         <button className="sidebar-nav active"><WorkflowIcon size={17} /> Workflows <span>{workflows.length}</span></button>
         <button className="sidebar-nav disabled" title="Execution history is available per workflow"><Clock3 size={17} /> Activity</button>
         <div className="sidebar-bottom">
-          <div className="sidebar-help"><CircleHelp size={17} /><span><strong>Need a hand?</strong><small>Read the quick-start guide</small></span><ArrowUpRight size={14} /></div>
+          <button type="button" className="sidebar-help" onClick={() => setGuideOpen(true)}><CircleHelp size={17} /><span><strong>Need a hand?</strong><small>Read the quick-start guide</small></span><ArrowUpRight size={14} /></button>
           <button className="sidebar-user" onClick={onLogout}>
             {user.avatar_url ? <img src={user.avatar_url} alt="" /> : <span className="user-avatar">{(user.name || user.login).slice(0, 1).toUpperCase()}</span>}
             <span><strong>{user.name || user.login}</strong><small>@{user.login}</small></span>
@@ -206,6 +211,25 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
           <footer className="home-footer"><span>FLOWBRIDGE <i>·</i> SELF-HOSTED AUTOMATION</span><span>Built to keep your work moving.</span></footer>
         </div>
       </main>
+      {guideOpen && (
+        <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setGuideOpen(false); }}>
+          <div className="dialog-card mcp-dialog" role="dialog" aria-modal="true" aria-label="Quick-start guide">
+            <div className="dialog-heading">
+              <div><span className="panel-kicker">QUICK START</span><h2>Build your first workflow</h2></div>
+              <button type="button" className="icon-button" onClick={() => setGuideOpen(false)} aria-label="Close"><X size={17} /></button>
+            </div>
+            <ol className="guide-steps">
+              <li><strong>Pick a trigger:</strong> Start with <em>Manual Trigger</em> (with sample JSON) or <em>Webhook</em> (copy the generated URL after saving).</li>
+              <li><strong>Connect steps:</strong> Add <em>Data Processing</em>, <em>Condition</em> (<code>true</code> / <code>false</code> handles), <em>HTTP Request</em>, <em>Send Email</em>, or <em>MCP Tool</em> nodes.</li>
+              <li><strong>Pass data with expressions:</strong> Use <code>{"{{ item.field }}"}</code>, <code>{"{{ trigger.body }}"}</code>, or <code>{"{{ execution.id }}"}</code> in parameters.</li>
+              <li><strong>Save &amp; run:</strong> Click <em>Run workflow</em> or trigger the webhook, then inspect each node’s input, output, attempts, and errors.</li>
+            </ol>
+            <div className="dialog-actions">
+              <button type="button" className="button primary" onClick={() => setGuideOpen(false)}>Got it</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

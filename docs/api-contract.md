@@ -22,12 +22,13 @@ Errors always look like `{ "error": { "code": "...", "message": "...", "issues":
 | POST | `/workflows` | Create | Body: workflow definition. `422` with `issues` if invalid. |
 | GET | `/workflows/{id}` | Read | Returns definition, `version`, `webhook_url`. |
 | PUT | `/workflows/{id}` | Save | Body needs `version`; stale version gives `409`. |
+| PATCH | `/workflows/{id}/active` | Toggle active state | Body `{ "is_active": true \| false }`. Paused workflows return `404` on `/hooks/{token}`. |
 | DELETE | `/workflows/{id}` | Delete | |
 | POST | `/workflows/{id}/run` | Manual run | Creates `queued` execution, enqueues the Celery job, returns `202 { execution_id }`. Optional body: `{ "data": {...} }`; defaults to trigger `sample_data`. |
 | GET | `/workflows/{id}/executions` | Run list | |
 | GET | `/executions/{id}` | Run detail | Execution plus its `node_runs`. Poll every 2 s. |
 | POST | `/executions/{id}/cancel` | Cancel | Only while `queued` or `running`. |
-| POST | `/hooks/{token}` (any method) | Webhook trigger | No auth, token is the secret. `202 { execution_id }`. Optional `Idempotency-Key`. |
+| POST | `/hooks/{token}` (any method) | Webhook trigger | No auth, token is the secret. `202 { execution_id }`. 1 MB body limit (`413`). Optional `Idempotency-Key`. |
 | POST | `/workflows/{id}/webhook-token/rotate` | New token | Old URL stops working. |
 | GET / POST / DELETE | `/credentials` | Manage credentials | Responses never include secret fields. |
 | GET / POST / DELETE | `/mcp-servers` | Manage MCP servers | POST connects and caches the tool list. Supports `streamable_http` and `sse`; optional `credential_id` references an `mcp_auth` credential. |

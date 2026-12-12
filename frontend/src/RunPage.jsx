@@ -9,7 +9,9 @@ import {
   GitBranch,
   Globe2,
   LoaderCircle,
+  Mail,
   Play,
+  PlugZap,
   RefreshCw,
   SkipForward,
   XCircle,
@@ -22,6 +24,8 @@ const nodeIcons = {
   http_request: Globe2,
   data_processing: Braces,
   condition: GitBranch,
+  send_email: Mail,
+  mcp_tool: PlugZap,
 };
 
 const terminal = new Set(["success", "failed", "cancelled"]);

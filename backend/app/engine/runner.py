@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 
 from pydantic import ValidationError
 
@@ -15,6 +17,7 @@ from app.contracts import (
     Envelope,
     ErrorCode,
     ExecutionStatus,
+    Item,
     Node,
     NodeResult,
     NodeRunStatus,
@@ -35,6 +38,7 @@ from app.nodes.base import (
 )
 
 _PER_ITEM_NODE_TYPES = {NodeType.CONDITION, NodeType.DATA_PROCESSING}
+DEFAULT_MAX_OUTPUT_BYTES = 262_144  # 256 KiB
 _logger = logging.getLogger("flowbridge.engine")
 
 
@@ -59,6 +63,22 @@ class _UnavailableCredentials:
 
 class WorkflowEngine:
     """Validate a workflow and run its nodes in deterministic topological order."""
+
+    def __init__(
+        self,
+        *,
+        sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+        max_output_bytes: int | None = None,
+    ) -> None:
+        self._sleep = sleep
+        if max_output_bytes is not None:
+            self._max_output_bytes = max(256, max_output_bytes)
+        else:
+            raw = os.getenv("FLOWBRIDGE_MAX_OUTPUT_BYTES")
+            try:
+                self._max_output_bytes = max(256, int(raw)) if raw is not None else DEFAULT_MAX_OUTPUT_BYTES
+            except ValueError:
+                self._max_output_bytes = DEFAULT_MAX_OUTPUT_BYTES
 
     async def run(
         self,
@@ -105,11 +125,16 @@ class WorkflowEngine:
 
             result.attempts[node_id] = attempts
             result.attempt_results[node_id] = attempt_results
-            result.node_results[node_id] = node_result
             if node_result.status == "success":
+                bounded_outputs = _truncate_outputs(node_result.outputs, self._max_output_bytes)
+                if bounded_outputs is not node_result.outputs:
+                    node_result = NodeResult.ok(**bounded_outputs)
+                    attempt_results[-1] = node_result
+                result.node_results[node_id] = node_result
                 result.node_statuses[node_id] = NodeRunStatus.SUCCESS
                 result.outputs[node_id] = node_result.outputs
                 continue
+            result.node_results[node_id] = node_result
 
             result.node_statuses[node_id] = NodeRunStatus.FAILED
             if node.on_error == "stop":
@@ -288,9 +313,9 @@ class WorkflowEngine:
             error = node_result.error
             if error is None or not error.retryable or attempt == node.retry.max_attempts:
                 return node_result, attempt, history
-            delay = node.retry.backoff_seconds * node.retry.backoff_multiplier ** (attempt - 2)
+            delay = node.retry.backoff_seconds * node.retry.backoff_multiplier ** (attempt - 1)
             if delay:
-                await asyncio.sleep(delay)
+                await self._sleep(delay)
 
         raise RuntimeError("retry loop exited without a node result")
 
@@ -390,3 +415,48 @@ def _expression_scope(
         "nodes": node_values,
         "execution": {"id": execution_id},
     }
+
+
+def _serialized_size(envelope: Envelope) -> int:
+    return len(json.dumps(envelope.model_dump(mode="json"), separators=(",", ":")).encode("utf-8"))
+
+
+def _truncate_value(value: Any, max_string_len: int) -> Any:
+    if isinstance(value, str):
+        if len(value) <= max_string_len:
+            return value
+        return value[:max_string_len] + "...[truncated]"
+    if isinstance(value, list):
+        return [_truncate_value(child, max_string_len) for child in value]
+    if isinstance(value, dict):
+        return {key: _truncate_value(child, max_string_len) for key, child in value.items()}
+    return value
+
+
+def _truncate_envelope(envelope: Envelope, max_bytes: int) -> Envelope:
+    original_bytes = _serialized_size(envelope)
+    if original_bytes <= max_bytes:
+        return envelope
+
+    meta = {**envelope.meta, "truncated": True, "original_bytes": original_bytes}
+    items = list(envelope.items)
+    for max_str in (1024, 256, 64):
+        shrunk = [Item(data=_truncate_value(item.data, max_str)) for item in items]
+        candidate = Envelope(items=shrunk, meta=meta)
+        if _serialized_size(candidate) <= max_bytes:
+            return candidate
+        items = shrunk
+
+    while items:
+        items.pop()
+        candidate = Envelope(items=items, meta=meta)
+        if _serialized_size(candidate) <= max_bytes:
+            return candidate
+    return Envelope(items=[], meta=meta)
+
+
+def _truncate_outputs(outputs: dict[str, Envelope], max_bytes: int) -> dict[str, Envelope]:
+    updated = {handle: _truncate_envelope(envelope, max_bytes) for handle, envelope in outputs.items()}
+    if all(updated[h] is outputs[h] for h in outputs):
+        return outputs
+    return updated

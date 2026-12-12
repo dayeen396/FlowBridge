@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import operator
+import os
 import asyncio
 import ipaddress
 import smtplib
@@ -148,6 +149,47 @@ async def _resolve_public_ip(host: str, port: int) -> str:
     return str(addresses[0])
 
 
+HTTP_MAX_RESPONSE_BYTES = 2_097_152  # 2 MiB
+
+
+def _allow_private_urls() -> bool:
+    return os.getenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "false").lower() == "true"
+
+
+def _http_max_response_bytes() -> int:
+    raw = os.getenv("FLOWBRIDGE_HTTP_MAX_RESPONSE_BYTES")
+    if raw is None:
+        return HTTP_MAX_RESPONSE_BYTES
+    try:
+        return max(1024, int(raw))
+    except ValueError:
+        return HTTP_MAX_RESPONSE_BYTES
+
+
+async def _read_bounded_response(response: httpx.Response, max_bytes: int) -> bytes:
+    content_length = response.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise NodeFailure(
+                    ErrorCode.HTTP_ERROR,
+                    f"HTTP response exceeds {max_bytes} byte limit",
+                )
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > max_bytes:
+            raise NodeFailure(
+                ErrorCode.HTTP_ERROR,
+                f"HTTP response exceeds {max_bytes} byte limit",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @register_node
 class HttpRequestNode(BaseNode):
     node_type = NodeType.HTTP_REQUEST
@@ -164,17 +206,23 @@ class HttpRequestNode(BaseNode):
             raise NodeFailure(ErrorCode.HTTP_ERROR, "HTTP request URL must be HTTP(S) without embedded credentials")
         port = target.port or (443 if target.scheme == "https" else 80)
         hostname = target.host.strip("[]")
-        resolved_ip = await _resolve_public_ip(hostname, port)
-        request_url = target.copy_with(host=resolved_ip)
-        host_header = f"[{hostname}]" if ":" in hostname else hostname
-        if target.port is not None:
-            host_header = f"{host_header}:{target.port}"
-        request_headers = {key: value for key, value in params.headers.items() if key.lower() != "host"}
-        request_headers["Host"] = host_header
-        extensions = {"sni_hostname": hostname} if target.scheme == "https" else {}
+        if _allow_private_urls():
+            request_url = target
+            request_headers = dict(params.headers)
+            extensions: dict[str, Any] = {}
+        else:
+            resolved_ip = await _resolve_public_ip(hostname, port)
+            request_url = target.copy_with(host=resolved_ip)
+            host_header = f"[{hostname}]" if ":" in hostname else hostname
+            if target.port is not None:
+                host_header = f"{host_header}:{target.port}"
+            request_headers = {key: value for key, value in params.headers.items() if key.lower() != "host"}
+            request_headers["Host"] = host_header
+            extensions = {"sni_hostname": hostname} if target.scheme == "https" else {}
+        max_bytes = _http_max_response_bytes()
         try:
             async with httpx.AsyncClient(timeout=None, trust_env=False) as client:
-                response = await client.request(
+                async with client.stream(
                     params.method,
                     request_url,
                     headers=request_headers,
@@ -182,7 +230,10 @@ class HttpRequestNode(BaseNode):
                     json=params.body,
                     extensions=extensions,
                     follow_redirects=False,
-                )
+                ) as response:
+                    status_code = response.status_code
+                    response_headers = dict(response.headers)
+                    raw_bytes = await _read_bounded_response(response, max_bytes)
         except httpx.TimeoutException as exc:
             raise NodeFailure(
                 ErrorCode.HTTP_ERROR,
@@ -197,22 +248,22 @@ class HttpRequestNode(BaseNode):
             ) from exc
 
         try:
-            body: Any = response.json()
-        except ValueError:
-            body = response.text
-        if params.fail_on_error_status and response.status_code >= 400:
+            body: Any = json.loads(raw_bytes.decode("utf-8")) if raw_bytes else ""
+        except (ValueError, UnicodeDecodeError):
+            body = raw_bytes.decode("utf-8", errors="replace")
+        if params.fail_on_error_status and status_code >= 400:
             raise NodeFailure(
                 ErrorCode.HTTP_ERROR,
-                f"HTTP request returned status {response.status_code}",
-                retryable=response.status_code >= 500,
-                status=response.status_code,
+                f"HTTP request returned status {status_code}",
+                retryable=status_code >= 500,
+                status=status_code,
                 body=body,
             )
         return NodeResult.ok(
             Envelope.of(
                 {
-                    "status": response.status_code,
-                    "headers": dict(response.headers),
+                    "status": status_code,
+                    "headers": response_headers,
                     "body": body,
                 },
                 node_id=ctx.node_id,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -24,6 +25,8 @@ from app.contracts import (
     NodeType,
     TriggerPayload,
     TriggerType,
+    ValidationIssue,
+    Workflow,
     WorkflowValidationError,
     node_catalog,
     parse_workflow,
@@ -44,6 +47,7 @@ from app.mcp_client import discover_tools
 from app.worker import celery_app
 
 logger = logging.getLogger("flowbridge.api")
+WEBHOOK_MAX_BODY_BYTES = 1_048_576  # 1 MiB
 
 app = FastAPI(title="FlowBridge API", version="0.1.0")
 app.add_middleware(
@@ -60,6 +64,11 @@ api = APIRouter(prefix="/api")
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     data: dict[str, Any] | None = None
+
+
+class ActiveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_active: bool
 
 
 class CredentialRequest(BaseModel):
@@ -94,6 +103,7 @@ async def http_error_handler(_request: Request, exc: StarletteHTTPException) -> 
             401: "UNAUTHORIZED",
             404: "NOT_FOUND",
             409: "VERSION_CONFLICT",
+            413: "PAYLOAD_TOO_LARGE",
             422: "VALIDATION_ERROR",
             502: "OAUTH_ERROR",
             503: "SERVICE_UNAVAILABLE",
@@ -345,7 +355,7 @@ def github_callback(
 
 
 @api.post("/auth/logout", status_code=204, tags=["auth"])
-def logout(request: Request) -> Response:
+def logout(request: Request, _user: User = Depends(get_current_user)) -> Response:
     request.session.clear()
     return Response(status_code=204)
 
@@ -390,6 +400,115 @@ def list_workflows(
     }
 
 
+def _is_expression(value: Any) -> bool:
+    return isinstance(value, str) and ("{{" in value or "}}" in value)
+
+
+def _parse_uuid(value: Any) -> UUID | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _validate_workflow_references(workflow: Workflow, db: Session, user_id: UUID) -> None:
+    email_nodes = [n for n in workflow.nodes if n.type == NodeType.SEND_EMAIL]
+    mcp_nodes = [n for n in workflow.nodes if n.type == NodeType.MCP_TOOL]
+    if not email_nodes and not mcp_nodes:
+        return
+
+    cred_ids = {
+        parsed
+        for n in email_nodes
+        if not _is_expression(n.params.get("credential_id"))
+        for parsed in [_parse_uuid(n.params.get("credential_id"))]
+        if parsed is not None
+    }
+    server_ids = {
+        parsed
+        for n in mcp_nodes
+        if not _is_expression(n.params.get("server_id"))
+        for parsed in [_parse_uuid(n.params.get("server_id"))]
+        if parsed is not None
+    }
+
+    owned_smtp_ids: set[UUID] = set()
+    if cred_ids:
+        owned_smtp_ids = set(
+            db.scalars(
+                select(CredentialRecord.id).where(
+                    CredentialRecord.id.in_(cred_ids),
+                    CredentialRecord.user_id == user_id,
+                    CredentialRecord.type == "smtp",
+                )
+            ).all()
+        )
+
+    owned_servers: dict[UUID, MCPServerRecord] = {}
+    if server_ids:
+        owned_servers = {
+            record.id: record
+            for record in db.scalars(
+                select(MCPServerRecord).where(
+                    MCPServerRecord.id.in_(server_ids),
+                    MCPServerRecord.user_id == user_id,
+                )
+            ).all()
+        }
+
+    issues: list[ValidationIssue] = []
+    for node in email_nodes:
+        cred_raw = node.params.get("credential_id")
+        if _is_expression(cred_raw):
+            continue
+        cred_uuid = _parse_uuid(cred_raw)
+        if cred_uuid is None or cred_uuid not in owned_smtp_ids:
+            issues.append(
+                ValidationIssue(
+                    "MISSING_CREDENTIAL",
+                    f"'{node.name}' references an unavailable SMTP credential",
+                    node_id=node.id,
+                )
+            )
+
+    for node in mcp_nodes:
+        server_raw = node.params.get("server_id")
+        if _is_expression(server_raw):
+            continue
+        server_uuid = _parse_uuid(server_raw)
+        if server_uuid is None or server_uuid not in owned_servers:
+            issues.append(
+                ValidationIssue(
+                    "MISSING_MCP_SERVER",
+                    f"'{node.name}' references an unavailable MCP server",
+                    node_id=node.id,
+                )
+            )
+            continue
+        tool_raw = node.params.get("tool_name")
+        if _is_expression(tool_raw):
+            continue
+        server = owned_servers[server_uuid]
+        cached_tools = {
+            tool.get("name")
+            for tool in (server.tools_cache or [])
+            if isinstance(tool, dict)
+        }
+        if not isinstance(tool_raw, str) or not tool_raw.strip() or tool_raw not in cached_tools:
+            issues.append(
+                ValidationIssue(
+                    "UNKNOWN_MCP_TOOL",
+                    f"'{node.name}' references tool '{tool_raw or ''}' which is not cached on MCP server '{server.name}'",
+                    node_id=node.id,
+                )
+            )
+
+    if issues:
+        raise WorkflowValidationError(issues)
+
+
 @api.post("/workflows", status_code=201, tags=["workflows"])
 def create_workflow(
     definition: dict[str, Any],
@@ -397,6 +516,7 @@ def create_workflow(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     workflow = parse_workflow(definition)
+    _validate_workflow_references(workflow, db, user.id)
     record = WorkflowRecord(
         user_id=user.id,
         name=workflow.name,
@@ -445,6 +565,7 @@ def update_workflow(
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise HTTPException(status_code=422, detail="body must include a positive integer version")
     workflow = parse_workflow(definition)
+    _validate_workflow_references(workflow, db, user.id)
     record = db.scalar(
         update(WorkflowRecord)
         .where(
@@ -496,6 +617,27 @@ def delete_workflow(
     return Response(status_code=204)
 
 
+@api.patch("/workflows/{workflow_id}/active", tags=["workflows"])
+def set_workflow_active(
+    workflow_id: UUID,
+    payload: ActiveRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    record = db.scalar(
+        select(WorkflowRecord).where(
+            WorkflowRecord.id == workflow_id,
+            WorkflowRecord.user_id == user.id,
+        )
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="workflow not found")
+    record.is_active = payload.is_active
+    db.commit()
+    db.refresh(record)
+    return _public_workflow(record, include_definition=True)
+
+
 @api.post("/workflows/{workflow_id}/run", status_code=202, tags=["executions"])
 def run_workflow(
     workflow_id: UUID,
@@ -512,6 +654,7 @@ def run_workflow(
     if workflow_record is None:
         raise HTTPException(status_code=404, detail="workflow not found")
     workflow = parse_workflow(workflow_record.definition)
+    _validate_workflow_references(workflow, db, user.id)
     trigger = next(node for node in workflow.nodes if NODE_TYPE_SPECS[node.type].is_trigger)
     if trigger.type != NodeType.MANUAL_TRIGGER:
         raise HTTPException(status_code=422, detail="workflow does not have a manual trigger")
@@ -563,6 +706,30 @@ def _enqueue_execution(db: Session, execution: ExecutionRecord, user_id: UUID) -
         raise HTTPException(status_code=503, detail="execution could not be queued") from None
 
 
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail={"code": "PAYLOAD_TOO_LARGE", "message": "webhook body exceeds 1 MB limit"},
+                )
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "PAYLOAD_TOO_LARGE", "message": "webhook body exceeds 1 MB limit"},
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @api.api_route("/hooks/{token}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], status_code=202, tags=["triggers"])
 async def webhook_trigger(token: str, request: Request, db: Session = Depends(get_db)) -> dict[str, str]:
     workflow_record = db.scalar(select(WorkflowRecord).where(WorkflowRecord.webhook_token == token, WorkflowRecord.is_active.is_(True)))
@@ -575,11 +742,14 @@ async def webhook_trigger(token: str, request: Request, db: Session = Depends(ge
     allowed_method = trigger.params.get("http_method", "POST")
     if request.method != allowed_method:
         raise HTTPException(status_code=405, detail=f"webhook only accepts {allowed_method}", headers={"Allow": allowed_method})
-    try:
-        raw_body = await request.body()
-        body_data = await request.json() if raw_body else {}
-    except (ValueError, UnicodeDecodeError):
-        body_data = raw_body.decode("utf-8", errors="replace")
+    raw_body = await _read_bounded_body(request, WEBHOOK_MAX_BODY_BYTES)
+    if not raw_body:
+        body_data: Any = {}
+    else:
+        try:
+            body_data = json.loads(raw_body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            body_data = raw_body.decode("utf-8", errors="replace")
     payload = TriggerPayload(type=TriggerType.WEBHOOK, data={
         "method": request.method,
         "headers": dict(request.headers),
@@ -631,8 +801,21 @@ def list_credentials(db: Session = Depends(get_db), user: User = Depends(get_cur
 
 @api.post("/credentials", status_code=201, tags=["credentials"])
 def create_credential(payload: CredentialRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict[str, str]:
-    if not payload.name.strip() or payload.type != "smtp":
-        raise HTTPException(status_code=422, detail="credential name is required and type must be smtp")
+    if not payload.name.strip():
+        raise HTTPException(status_code=422, detail="credential name is required")
+    if payload.type == "mcp_auth":
+        token = payload.data.get("bearer_token")
+        headers = payload.data.get("headers")
+        has_token = isinstance(token, str) and bool(token.strip())
+        has_headers = isinstance(headers, dict) and bool(headers) and all(
+            isinstance(key, str) and key.strip() and isinstance(value, str)
+            for key, value in headers.items()
+        )
+        if not has_token and not has_headers:
+            raise HTTPException(
+                status_code=422,
+                detail="mcp_auth credential requires a bearer_token or headers",
+            )
     record = CredentialRecord(user_id=user.id, name=payload.name.strip(), type=payload.type, data_encrypted=encrypt_credential(payload.data))
     db.add(record)
     try:
