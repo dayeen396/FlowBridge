@@ -427,3 +427,131 @@ def test_self_hosted_demo_workflow_routes_high_value_order():
 
     assert result.outputs["high_value"]["main"].first()["priority"] == "review"
     assert result.node_statuses["standard_value"] == NodeRunStatus.SKIPPED
+
+
+def test_retry_backoff_uses_injectable_sleep_with_expected_delays(monkeypatch):
+    original_client = httpx.AsyncClient
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    def client_factory(**kwargs):
+        return original_client(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(503, text="down")),
+            **kwargs,
+        )
+
+    monkeypatch.setattr("app.nodes.builtin.httpx.AsyncClient", client_factory)
+    workflow = graph(
+        [
+            node("start", "manual_trigger"),
+            node(
+                "request",
+                "http_request",
+                {"url": "https://service.test/"},
+                retry={"max_attempts": 3, "backoff_seconds": 2.0, "backoff_multiplier": 2.0},
+            ),
+        ],
+        [edge("e1", "start", "request")],
+    )
+
+    result = asyncio.run(WorkflowEngine(sleep=fake_sleep).run(workflow))
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.attempts["request"] == 3
+    assert sleeps == [2.0, 4.0]
+
+
+def test_node_timeout_marks_timeout_error_and_stops_on_exhaustion(monkeypatch):
+    original_wait_for = asyncio.wait_for
+
+    async def fake_wait_for(coro, timeout):
+        if timeout == 5:
+            coro.close()
+            raise asyncio.TimeoutError
+        return await original_wait_for(coro, timeout=timeout)
+
+    monkeypatch.setattr("app.engine.runner.asyncio.wait_for", fake_wait_for)
+    workflow = graph(
+        [
+            node("start", "manual_trigger"),
+            node("shape", "data_processing", {"fields": {"ok": True}}, timeout_seconds=5),
+        ],
+        [edge("e1", "start", "shape")],
+    )
+
+    result = run(workflow)
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.node_results["shape"].error.code == ErrorCode.TIMEOUT
+    assert "5s timeout" in result.node_results["shape"].error.message
+
+
+def test_engine_truncates_oversized_node_outputs():
+    workflow = graph(
+        [
+            node("start", "manual_trigger"),
+            node("shape", "data_processing", {"fields": {"blob": "a" * 5000}}),
+        ],
+        [edge("e1", "start", "shape")],
+    )
+
+    result = asyncio.run(WorkflowEngine(max_output_bytes=512).run(workflow))
+
+    assert result.status == ExecutionStatus.SUCCESS
+    envelope = result.outputs["shape"]["main"]
+    assert envelope.meta.get("truncated") is True
+    assert envelope.meta["original_bytes"] > 512
+    assert len(json.dumps(envelope.model_dump(mode="json"), separators=(",", ":")).encode("utf-8")) <= 512
+
+
+def test_http_request_rejects_responses_exceeding_size_limit(monkeypatch):
+    original_client = httpx.AsyncClient
+
+    def client_factory(**kwargs):
+        return original_client(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(200, text="x" * 4096)),
+            **kwargs,
+        )
+
+    monkeypatch.setenv("FLOWBRIDGE_HTTP_MAX_RESPONSE_BYTES", "1024")
+    monkeypatch.setattr("app.nodes.builtin.httpx.AsyncClient", client_factory)
+    workflow = graph(
+        [node("start", "manual_trigger"), node("request", "http_request", {"url": "https://service.test/"})],
+        [edge("e1", "start", "request")],
+    )
+
+    result = run(workflow)
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.node_results["request"].error.code == ErrorCode.HTTP_ERROR
+    assert "exceeds 1024 byte limit" in result.node_results["request"].error.message
+
+
+def test_http_request_allows_private_urls_when_operator_override_enabled(monkeypatch):
+    original_client = httpx.AsyncClient
+
+    def client_factory(**kwargs):
+        return original_client(
+            transport=httpx.MockTransport(
+                lambda request: (
+                    httpx.Response(200, json={"local": True})
+                    if request.url.host == "127.0.0.1"
+                    else httpx.Response(500)
+                )
+            ),
+            **kwargs,
+        )
+
+    monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "true")
+    monkeypatch.setattr("app.nodes.builtin.httpx.AsyncClient", client_factory)
+    workflow = graph(
+        [node("start", "manual_trigger"), node("request", "http_request", {"url": "http://127.0.0.1:8080/health"})],
+        [edge("e1", "start", "request")],
+    )
+
+    result = run(workflow)
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert result.outputs["request"]["main"].first()["body"] == {"local": True}
