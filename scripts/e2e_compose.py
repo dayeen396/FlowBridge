@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -76,7 +77,10 @@ def main() -> int:
             time.sleep(2.0)
 
     cookie_value = _mint_e2e_cookie()
+    parsed_base = urllib.parse.urlsplit(base)
+    origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
     opener.addheaders.append(("Cookie", f"flowbridge_session={cookie_value}"))
+    opener.addheaders.append(("Origin", origin))
 
     workflow_def = {
         "schema_version": 1,

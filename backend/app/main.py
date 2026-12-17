@@ -43,6 +43,7 @@ from app.database import (
     SessionLocal,
 )
 from app.config import validate_secret_key
+from app.csrf import CSRFOriginMiddleware, SESSION_COOKIE_NAME
 from app.credentials import encrypt_credential
 from app.credentials import DatabaseCredentialStore
 from app.mcp_client import discover_tools, validate_mcp_url
@@ -70,10 +71,11 @@ app = FastAPI(title="FlowBridge API", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     SessionMiddleware,
     secret_key=validate_secret_key(logger=logger),
-    session_cookie="flowbridge_session",
+    session_cookie=SESSION_COOKIE_NAME,
     same_site="lax",
     https_only=os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true",
 )
+app.add_middleware(CSRFOriginMiddleware, cookie_name=SESSION_COOKIE_NAME)
 
 api = APIRouter(prefix="/api")
 
@@ -118,6 +120,7 @@ async def http_error_handler(_request: Request, exc: StarletteHTTPException) -> 
     else:
         code = {
             401: "UNAUTHORIZED",
+            403: "FORBIDDEN",
             404: "NOT_FOUND",
             409: "VERSION_CONFLICT",
             413: "PAYLOAD_TOO_LARGE",
