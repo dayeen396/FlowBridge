@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -104,20 +104,23 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
   const [query, setQuery] = useState("");
   const [guideOpen, setGuideOpen] = useState(false);
 
-  const loadWorkflows = useCallback(async () => {
-    setLoading(true);
-    try {
-      const result = await apiRequest("/workflows?limit=100");
-      setWorkflows(result.items);
-      setError("");
-    } catch (requestError) {
-      setError(getErrorMessage(requestError));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { loadWorkflows(); }, [loadWorkflows, refreshKey]);
+  useEffect(() => {
+    let active = true;
+    apiRequest("/workflows?limit=100")
+      .then((result) => {
+        if (!active) return;
+        setWorkflows(result.items);
+        setError("");
+      })
+      .catch((requestError) => {
+        if (!active) return;
+        setError(getErrorMessage(requestError));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [refreshKey]);
 
   async function deleteWorkflow(workflow) {
     if (!window.confirm(`Delete "${workflow.name}" and its execution history?`)) return;

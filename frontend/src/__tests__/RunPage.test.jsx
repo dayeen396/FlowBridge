@@ -1,0 +1,104 @@
+import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import RunPage from "../RunPage";
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("RunPage", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("displays execution status, top-level error, node statuses, outputs, and node errors", async () => {
+    const execution = {
+      id: "exec-123",
+      workflow_id: "wf-99",
+      status: "failed",
+      trigger_type: "manual",
+      queued_at: "2026-12-10T10:00:00Z",
+      started_at: "2026-12-10T10:00:01Z",
+      finished_at: "2026-12-10T10:00:03Z",
+      error: {
+        code: "MCP_ERROR",
+        message: "MCP tool 'triage_order' returned an error: inventory service down",
+      },
+      node_runs: [
+        {
+          id: "nr-1",
+          node_id: "start",
+          node_type: "manual_trigger",
+          node_name: "Start",
+          attempt: 1,
+          status: "success",
+          output: { main: { items: [{ data: { order_id: "ORD-1" } }] } },
+          error: null,
+          duration_ms: 12,
+        },
+        {
+          id: "nr-2",
+          node_id: "mcp",
+          node_type: "mcp_tool",
+          node_name: "Triage MCP",
+          attempt: 1,
+          status: "failed",
+          output: null,
+          error: {
+            code: "MCP_ERROR",
+            message: "MCP tool 'triage_order' returned an error: inventory service down",
+          },
+          duration_ms: 140,
+        },
+        {
+          id: "nr-3",
+          node_id: "notify",
+          node_type: "send_email",
+          node_name: "Notify Team",
+          attempt: 1,
+          status: "skipped",
+          output: null,
+          error: null,
+          duration_ms: null,
+        },
+      ],
+    };
+
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(execution))));
+
+    render(<RunPage executionId="exec-123" onBack={vi.fn()} onOpenWorkflow={vi.fn()} />);
+
+    expect(await screen.findByText("3 nodes")).toBeInTheDocument();
+    expect(screen.getByText("Start")).toBeInTheDocument();
+    expect(screen.getByText("Triage MCP")).toBeInTheDocument();
+    expect(screen.getByText("Notify Team")).toBeInTheDocument();
+
+    expect(screen.getByText("success")).toBeInTheDocument();
+    expect(screen.getAllByText("failed").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("skipped")).toBeInTheDocument();
+    expect(screen.getByText("No active input reached this node.")).toBeInTheDocument();
+    expect(screen.getAllByText("MCP_ERROR").length).toBe(2);
+    expect(
+      screen.getAllByText("MCP tool 'triage_order' returned an error: inventory service down").length,
+    ).toBe(2);
+    expect(screen.getByText(/ORD-1/)).toBeInTheDocument();
+  });
+
+  it("shows a page alert when fetching the execution fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse({ error: { message: "execution not found" } }, 404))),
+    );
+
+    render(<RunPage executionId="exec-missing" onBack={vi.fn()} onOpenWorkflow={vi.fn()} />);
+
+    expect(await screen.findByText("execution not found")).toBeInTheDocument();
+  });
+});
