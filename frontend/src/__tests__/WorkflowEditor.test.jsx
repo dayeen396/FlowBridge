@@ -190,4 +190,55 @@ describe("WorkflowEditor", () => {
       URL.revokeObjectURL = originalRevokeObjectURL;
     }
   });
+
+  it("displays last refreshed timestamp in the MCP servers panel", async () => {
+    const fetchMock = vi.fn((url) => {
+      if (url === "/api/node-types") return Promise.resolve(jsonResponse(NODE_CATALOG));
+      if (url === "/api/credentials") return Promise.resolve(jsonResponse({ items: [] }));
+      if (url === "/api/mcp-servers") {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              {
+                id: "mcp-1",
+                name: "Order MCP",
+                transport: "streamable_http",
+                url: "https://mcp.example.com/mcp",
+                tools_cache: [{ name: "triage_order", description: "", input_schema: {} }],
+                tools_refreshed_at: "2026-12-10T10:30:00Z",
+              },
+              {
+                id: "mcp-2",
+                name: "Unrefreshed MCP",
+                transport: "sse",
+                url: "https://sse.example.com/mcp",
+                tools_cache: [],
+                tools_refreshed_at: null,
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <WorkflowEditor
+        workflowId="new"
+        onBack={vi.fn()}
+        onOpenRun={vi.fn()}
+        onWorkflowSaved={vi.fn()}
+      />,
+    );
+
+    const mcpButton = await screen.findByRole("button", { name: /mcp servers/i });
+    await user.click(mcpButton);
+
+    expect(await screen.findByText("Order MCP")).toBeInTheDocument();
+    expect(screen.getByText(/Last refreshed/i)).toBeInTheDocument();
+    expect(screen.getByText(/Never refreshed/i)).toBeInTheDocument();
+  });
 });

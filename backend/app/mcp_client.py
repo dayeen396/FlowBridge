@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator, TYPE_CHECKING
 from uuid import UUID
 
@@ -218,20 +219,51 @@ async def call_tool(
         }
 
 
-async def call_saved_tool(ctx: NodeContext, server_id: str, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def _is_unknown_tool_text(text: str) -> bool:
+    lowered = text.lower()
+    return "unknown tool" in lowered or "tool not found" in lowered
+
+
+def _is_unknown_tool_exception(exc: BaseException) -> bool:
+    return _is_unknown_tool_text(str(exc))
+
+
+def _persist_refreshed_tools(
+    server_id: UUID,
+    user_id: UUID,
+    tools: list[dict[str, Any]],
+) -> None:
+    with SessionLocal() as db:
+        record = db.query(MCPServerRecord).filter_by(id=server_id, user_id=user_id).first()
+        if record is not None:
+            record.tools_cache = tools
+            record.tools_refreshed_at = datetime.now(timezone.utc)
+            db.commit()
+
+
+async def _refresh_cached_tools(
+    server: dict[str, Any],
+    credential: dict[str, Any] | None,
+    parsed_server_id: UUID,
+    parsed_user_id: UUID,
+) -> list[dict[str, Any]]:
     from app.nodes.base import NodeFailure
 
     try:
-        parsed_server_id = UUID(server_id)
-    except ValueError:
-        raise NodeFailure(ErrorCode.VALIDATION_ERROR, "MCP server id is invalid") from None
-    with SessionLocal() as db:
-        record = db.query(MCPServerRecord).filter_by(id=parsed_server_id, user_id=UUID(ctx.user_id)).first()
-        if record is None:
-            raise NodeFailure(ErrorCode.CREDENTIAL_ERROR, "MCP server is unavailable")
-        server = {"id": str(record.id), "url": record.url, "transport": record.transport}
-        credential_id = str(record.credential_id) if record.credential_id else None
-        tools = list(record.tools_cache or [])
+        refreshed = await discover_tools(server, credential)
+    except URLSafetyError as exc:
+        raise NodeFailure(ErrorCode.MCP_ERROR, str(exc), retryable=exc.retryable) from None
+    except Exception as exc:
+        if _is_connection_error(exc):
+            raise NodeFailure(ErrorCode.MCP_ERROR, "Could not connect to MCP server", retryable=True) from exc
+        raise NodeFailure(ErrorCode.MCP_ERROR, "Could not refresh MCP server tools", retryable=False) from exc
+    _persist_refreshed_tools(parsed_server_id, parsed_user_id, refreshed)
+    return refreshed
+
+
+def _validate_tool_arguments(tools: list[dict[str, Any]], tool_name: str, arguments: dict[str, Any]) -> None:
+    from app.nodes.base import NodeFailure
+
     tool = next((item for item in tools if item.get("name") == tool_name), None)
     if tool is None:
         raise NodeFailure(ErrorCode.VALIDATION_ERROR, "MCP tool is not in the server's cached tool list")
@@ -239,21 +271,71 @@ async def call_saved_tool(ctx: NodeContext, server_id: str, tool_name: str, argu
         validate_json_schema(arguments, tool.get("input_schema", {}))
     except JsonSchemaValidationError as exc:
         raise NodeFailure(ErrorCode.VALIDATION_ERROR, f"MCP tool arguments are invalid: {exc.message}") from exc
+
+
+async def call_saved_tool(ctx: NodeContext, server_id: str, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    from app.nodes.base import NodeFailure
+
+    try:
+        parsed_server_id = UUID(server_id)
+    except ValueError:
+        raise NodeFailure(ErrorCode.VALIDATION_ERROR, "MCP server id is invalid") from None
+    parsed_user_id = UUID(ctx.user_id)
+    with SessionLocal() as db:
+        record = db.query(MCPServerRecord).filter_by(id=parsed_server_id, user_id=parsed_user_id).first()
+        if record is None:
+            raise NodeFailure(ErrorCode.CREDENTIAL_ERROR, "MCP server is unavailable")
+        server = {"id": str(record.id), "url": record.url, "transport": record.transport}
+        credential_id = str(record.credential_id) if record.credential_id else None
+        tools = list(record.tools_cache or [])
+
+    refreshed = False
+    credential: dict[str, Any] | None = None
+    credential_loaded = False
+
+    async def load_credential() -> dict[str, Any] | None:
+        nonlocal credential, credential_loaded
+        if not credential_loaded:
+            credential = await ctx.credentials.get(credential_id) if credential_id else None
+            credential_loaded = True
+        return credential
+
     try:
         await validate_mcp_url(server["url"])
     except URLSafetyError as exc:
         raise NodeFailure(ErrorCode.MCP_ERROR, str(exc), retryable=exc.retryable) from None
-    credential = await ctx.credentials.get(credential_id) if credential_id else None
-    try:
-        result = await call_tool(server, credential, tool_name, arguments)
-    except NodeFailure:
-        raise
-    except URLSafetyError as exc:
-        raise NodeFailure(ErrorCode.MCP_ERROR, str(exc), retryable=exc.retryable) from None
-    except Exception as exc:
-        if _is_connection_error(exc):
-            raise NodeFailure(ErrorCode.MCP_ERROR, "Could not connect to MCP server", retryable=True) from exc
-        raise NodeFailure(ErrorCode.MCP_ERROR, "MCP tool call failed", retryable=False) from exc
-    if result.get("is_error"):
-        raise mcp_tool_error_failure(result, tool_name=tool_name)
-    return result
+
+    tool = next((item for item in tools if item.get("name") == tool_name), None)
+    if tool is None:
+        tools = await _refresh_cached_tools(server, await load_credential(), parsed_server_id, parsed_user_id)
+        refreshed = True
+
+    _validate_tool_arguments(tools, tool_name, arguments)
+    cred = await load_credential()
+
+    while True:
+        try:
+            result = await call_tool(server, cred, tool_name, arguments)
+        except NodeFailure:
+            raise
+        except URLSafetyError as exc:
+            raise NodeFailure(ErrorCode.MCP_ERROR, str(exc), retryable=exc.retryable) from None
+        except Exception as exc:
+            if not refreshed and _is_unknown_tool_exception(exc):
+                tools = await _refresh_cached_tools(server, cred, parsed_server_id, parsed_user_id)
+                refreshed = True
+                _validate_tool_arguments(tools, tool_name, arguments)
+                continue
+            if _is_connection_error(exc):
+                raise NodeFailure(ErrorCode.MCP_ERROR, "Could not connect to MCP server", retryable=True) from exc
+            raise NodeFailure(ErrorCode.MCP_ERROR, "MCP tool call failed", retryable=False) from exc
+
+        if result.get("is_error"):
+            error_text = extract_mcp_error_text(result)
+            if not refreshed and _is_unknown_tool_text(error_text):
+                tools = await _refresh_cached_tools(server, cred, parsed_server_id, parsed_user_id)
+                refreshed = True
+                _validate_tool_arguments(tools, tool_name, arguments)
+                continue
+            raise mcp_tool_error_failure(result, tool_name=tool_name)
+        return result

@@ -69,6 +69,9 @@ def _fake_db_session(record):
         def first(self):
             return record
 
+        def commit(self):
+            pass
+
     return FakeSession
 
 
@@ -528,3 +531,107 @@ def test_mcp_public_url_pins_resolved_ip_host_header_and_sni(monkeypatch):
     assert all(req.url.host == "93.184.216.34" for req in captured_requests)
     assert all(req.headers.get("host") == "mcp.example.com" for req in captured_requests)
     assert all(req.extensions.get("sni_hostname") == "mcp.example.com" for req in captured_requests)
+
+
+def test_call_saved_tool_refreshes_cache_once_on_unknown_tool_and_retries_validation(monkeypatch):
+    monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "true")
+    server_id = uuid4()
+    fake_record = _sample_record(server_id, "http://127.0.0.1:8000/mcp", tools=[])
+    fake_record.tools_refreshed_at = None
+    monkeypatch.setattr("app.mcp_client.SessionLocal", _fake_db_session(fake_record))
+
+    discover_calls = 0
+
+    async def fake_discover(_server, _credential):
+        nonlocal discover_calls
+        discover_calls += 1
+        return [
+            {
+                "name": "triage_order",
+                "description": "Triage",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"order_id": {"type": "string"}, "total": {"type": "integer"}},
+                    "required": ["order_id", "total"],
+                },
+            }
+        ]
+
+    async def fake_call_tool(_server, _credential, tool_name, arguments):
+        return {
+            "content": [{"type": "text", "text": f"{tool_name}:{arguments['order_id']}"}],
+            "structured": {"ok": True},
+            "is_error": False,
+        }
+
+    monkeypatch.setattr("app.mcp_client.discover_tools", fake_discover)
+    monkeypatch.setattr("app.mcp_client.call_tool", fake_call_tool)
+
+    result = asyncio.run(
+        call_saved_tool(_make_ctx(), str(server_id), "triage_order", {"order_id": "ORD-9", "total": 50})
+    )
+
+    assert discover_calls == 1
+    assert fake_record.tools_cache[0]["name"] == "triage_order"
+    assert fake_record.tools_refreshed_at is not None
+    assert result["structured"] == {"ok": True}
+
+
+def test_call_saved_tool_refreshes_once_on_remote_unknown_tool_error_and_revalidates(monkeypatch):
+    monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "true")
+    server_id = uuid4()
+    fake_record = _sample_record(server_id, "http://127.0.0.1:8000/mcp")
+    fake_record.tools_refreshed_at = None
+    monkeypatch.setattr("app.mcp_client.SessionLocal", _fake_db_session(fake_record))
+
+    discover_calls = 0
+    call_attempts = 0
+
+    async def fake_discover(_server, _credential):
+        nonlocal discover_calls
+        discover_calls += 1
+        # Server renamed/removed the tool -> refreshed list no longer includes triage_order.
+        return [{"name": "renamed_order_tool", "description": "", "input_schema": {"type": "object"}}]
+
+    async def remote_unknown(_server, _credential, _tool_name, _arguments):
+        nonlocal call_attempts
+        call_attempts += 1
+        return {
+            "content": [{"type": "text", "text": "Unknown tool: triage_order"}],
+            "structured": None,
+            "is_error": True,
+        }
+
+    monkeypatch.setattr("app.mcp_client.discover_tools", fake_discover)
+    monkeypatch.setattr("app.mcp_client.call_tool", remote_unknown)
+
+    with pytest.raises(NodeFailure) as failure:
+        asyncio.run(
+            call_saved_tool(_make_ctx(), str(server_id), "triage_order", {"order_id": "ORD-1", "total": 10})
+        )
+
+    assert call_attempts == 1
+    assert discover_calls == 1
+    assert failure.value.code == ErrorCode.VALIDATION_ERROR
+    assert failure.value.retryable is False
+    assert fake_record.tools_cache[0]["name"] == "renamed_order_tool"
+    assert fake_record.tools_refreshed_at is not None
+
+
+def test_mcp_stdio_transport_remains_unsupported():
+    from fastapi.testclient import TestClient
+
+    from app.database import User
+    from app.main import app, get_current_user
+
+    user = User(id=uuid4(), github_id=1, login="alice")
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        resp = TestClient(app).post(
+            "/api/mcp-servers",
+            json={"name": "Bad Stdio", "transport": "stdio", "url": "https://mcp.example.com/mcp"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert resp.status_code == 422

@@ -62,6 +62,11 @@ function createId(prefix) {
   return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
 
+function formatLastRefreshed(value) {
+  if (!value) return "Never refreshed";
+  return `Last refreshed ${new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
+}
+
 function defaultForSchema(schema) {
   if (Object.hasOwn(schema, "default")) return schema.default;
   if (schema.type === "object") return {};
@@ -1037,7 +1042,7 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
             <div className="dialog-actions"><button className="button primary" type="submit" disabled={mcpSaving}>{mcpSaving ? "Connecting…" : "Connect and fetch tools"}</button></div>
           </form>
           <div className="divider-label"><span>Connected servers</span></div>
-          <div className="mcp-server-list">{mcpServers.length === 0 ? <p className="muted-copy">No MCP servers connected yet.</p> : mcpServers.map((server) => <div className="mcp-server-row" key={server.id}><div><strong>{server.name}</strong><small>{server.transport} · {server.tools_cache.length} tools</small><div className="mcp-tool-names">{server.tools_cache.map((tool) => tool.name).join(", ")}</div></div><button className="button secondary compact" type="button" onClick={() => refreshMcpServer(server.id)}>Refresh</button><button className="danger-quiet" type="button" onClick={() => deleteMcpServer(server.id)}>Delete</button></div>)}</div>
+          <div className="mcp-server-list">{mcpServers.length === 0 ? <p className="muted-copy">No MCP servers connected yet.</p> : mcpServers.map((server) => <div className="mcp-server-row" key={server.id}><div><strong>{server.name}</strong><small>{server.transport} · {server.tools_cache.length} tools · {formatLastRefreshed(server.tools_refreshed_at)}</small><div className="mcp-tool-names">{server.tools_cache.map((tool) => tool.name).join(", ")}</div></div><button className="button secondary compact" type="button" onClick={() => refreshMcpServer(server.id)}>Refresh</button><button className="danger-quiet" type="button" onClick={() => deleteMcpServer(server.id)}>Delete</button></div>)}</div>
         </div>
       </div>}
       {historyDialog && <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryDialog(false); }}>
