@@ -2,6 +2,7 @@ services:
   frontend:
     build:
       context: ./frontend
+    restart: unless-stopped
     environment:
       API_PROXY_URL: http://api:8000
     ports:
@@ -19,6 +20,7 @@ services:
   api:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     environment:
       FLOWBRIDGE_ENV: ${FLOWBRIDGE_ENV:-development}
@@ -63,6 +65,7 @@ services:
   worker:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=info", "--concurrency=1"]
     environment:
       FLOWBRIDGE_ENV: ${FLOWBRIDGE_ENV:-development}
@@ -91,6 +94,10 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -99,6 +106,7 @@ services:
 
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-flowbridge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowbridge}
@@ -122,3 +130,4 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:
