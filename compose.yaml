@@ -66,7 +66,7 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
-    command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=info", "--concurrency=1"]
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "-B", "--schedule=/tmp/celerybeat-schedule", "--loglevel=info", "--concurrency=1"]
     environment:
       FLOWBRIDGE_ENV: ${FLOWBRIDGE_ENV:-development}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-flowbridge}:${POSTGRES_PASSWORD:-flowbridge}@postgres:5432/${POSTGRES_DB:-flowbridge}
@@ -80,6 +80,9 @@ services:
       FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS: ${FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS:-20}
       FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS: ${FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS:-60}
       FLOWBRIDGE_MCP_ERROR_MAX_CHARS: ${FLOWBRIDGE_MCP_ERROR_MAX_CHARS:-500}
+      FLOWBRIDGE_EXECUTION_RETENTION_DAYS: ${FLOWBRIDGE_EXECUTION_RETENTION_DAYS:-30}
+      FLOWBRIDGE_RETENTION_CLEANUP_INTERVAL_SECONDS: ${FLOWBRIDGE_RETENTION_CLEANUP_INTERVAL_SECONDS:-86400}
+      FLOWBRIDGE_RETENTION_BATCH_SIZE: ${FLOWBRIDGE_RETENTION_BATCH_SIZE:-500}
     depends_on:
       api:
         condition: service_healthy

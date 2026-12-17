@@ -102,7 +102,10 @@ class WorkflowRecord(Base):
 
 class ExecutionRecord(Base):
     __tablename__ = "executions"
-    __table_args__ = (Index("idx_executions_user_created_at", "user_id", text("created_at DESC")),)
+    __table_args__ = (
+        Index("idx_executions_user_created_at", "user_id", text("created_at DESC")),
+        Index("idx_executions_finished_at", "finished_at"),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")

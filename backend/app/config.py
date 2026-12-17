@@ -16,6 +16,9 @@ INSECURE_SECRET_KEYS = frozenset({
 DEFAULT_MCP_CONNECT_TIMEOUT_SECONDS = 20.0
 DEFAULT_MCP_READ_TIMEOUT_SECONDS = 60.0
 DEFAULT_MCP_ERROR_MAX_CHARS = 500
+DEFAULT_EXECUTION_RETENTION_DAYS = 30
+DEFAULT_RETENTION_CLEANUP_INTERVAL_SECONDS = 86_400.0
+DEFAULT_RETENTION_BATCH_SIZE = 500
 DEFAULT_BLOCKED_HOST_SUFFIXES = (
     ".local",
     ".internal",
@@ -82,6 +85,32 @@ def mcp_error_max_chars() -> int:
         "FLOWBRIDGE_MCP_ERROR_MAX_CHARS",
         DEFAULT_MCP_ERROR_MAX_CHARS,
         minimum=32,
+    )
+
+
+def execution_retention_days() -> int:
+    raw = os.getenv("FLOWBRIDGE_EXECUTION_RETENTION_DAYS")
+    if raw is None:
+        return DEFAULT_EXECUTION_RETENTION_DAYS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_EXECUTION_RETENTION_DAYS
+
+
+def retention_cleanup_interval_seconds() -> float:
+    return _positive_float_env(
+        "FLOWBRIDGE_RETENTION_CLEANUP_INTERVAL_SECONDS",
+        DEFAULT_RETENTION_CLEANUP_INTERVAL_SECONDS,
+        minimum=60.0,
+    )
+
+
+def retention_batch_size() -> int:
+    return _positive_int_env(
+        "FLOWBRIDGE_RETENTION_BATCH_SIZE",
+        DEFAULT_RETENTION_BATCH_SIZE,
+        minimum=1,
     )
 
 

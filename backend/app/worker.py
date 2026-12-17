@@ -1,14 +1,19 @@
 import os
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from celery import Celery
 from celery.signals import worker_init
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
-from app.config import validate_secret_key
+from app.config import (
+    execution_retention_days,
+    retention_batch_size,
+    retention_cleanup_interval_seconds,
+    validate_secret_key,
+)
 from app.contracts import ErrorCode, ExecutionStatus, NodeRunStatus, TriggerPayload, parse_workflow
 from app.database import ExecutionRecord, NodeRunRecord, SessionLocal
 from app.engine import WorkflowEngine
@@ -20,10 +25,22 @@ celery_app = Celery(
     "flowbridge",
     broker=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
 )
+TERMINAL_EXECUTION_STATUSES = (
+    ExecutionStatus.SUCCESS.value,
+    ExecutionStatus.FAILED.value,
+    ExecutionStatus.CANCELLED.value,
+)
+
 celery_app.conf.update(
     task_default_queue="flowbridge",
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    beat_schedule={
+        "cleanup-expired-executions": {
+            "task": "app.worker.cleanup_expired_executions",
+            "schedule": retention_cleanup_interval_seconds(),
+        }
+    },
 )
 
 
@@ -188,3 +205,59 @@ def run_execution(execution_id: str, user_id: str) -> dict[str, str]:
         db.commit()
 
     return {"status": final_status}
+
+
+@celery_app.task(name="app.worker.cleanup_expired_executions")
+def cleanup_expired_executions(
+    retention_days: int | None = None,
+    batch_size: int | None = None,
+) -> dict[str, int]:
+    """Delete finished executions and their node runs older than the retention window."""
+    days = execution_retention_days() if retention_days is None else max(0, int(retention_days))
+    if days <= 0:
+        return {"deleted_executions": 0, "deleted_node_runs": 0}
+
+    limit = retention_batch_size() if batch_size is None else max(1, int(batch_size))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    total_executions = 0
+    total_node_runs = 0
+
+    with SessionLocal() as db:
+        while True:
+            expired_ids = list(
+                db.scalars(
+                    select(ExecutionRecord.id)
+                    .where(
+                        ExecutionRecord.status.in_(TERMINAL_EXECUTION_STATUSES),
+                        ExecutionRecord.finished_at.is_not(None),
+                        ExecutionRecord.finished_at < cutoff,
+                    )
+                    .order_by(ExecutionRecord.finished_at.asc())
+                    .limit(limit)
+                ).all()
+            )
+            if not expired_ids:
+                break
+            node_run_result = db.execute(
+                delete(NodeRunRecord).where(NodeRunRecord.execution_id.in_(expired_ids))
+            )
+            exec_result = db.execute(
+                delete(ExecutionRecord).where(ExecutionRecord.id.in_(expired_ids))
+            )
+            db.commit()
+            total_node_runs += int(node_run_result.rowcount or 0)
+            total_executions += int(exec_result.rowcount or 0)
+            if len(expired_ids) < limit:
+                break
+
+    if total_executions:
+        logger.info(
+            "Retention cleanup removed %d executions and %d node runs older than %d days",
+            total_executions,
+            total_node_runs,
+            days,
+        )
+    return {
+        "deleted_executions": total_executions,
+        "deleted_node_runs": total_node_runs,
+    }

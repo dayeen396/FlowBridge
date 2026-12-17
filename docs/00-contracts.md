@@ -179,7 +179,7 @@ See `db/schema.sql`. Tables: `users`, `credentials`, `mcp_servers`, `workflows`,
 * `node_runs.execution_id` is indexed for run-detail reads.
 * `workflows.version` is bumped on each save; the API rejects a save whose `version` is stale (409).
 * Credentials are encrypted in the application (Fernet, key derived from `FLOWBRIDGE_SECRET_KEY`) and never returned by the API.
-* Retention: v1 keeps everything. A cleanup job for old `node_runs` is future work.
+* Retention: a scheduled Celery Beat cleanup task deletes finished (`success`, `failed`, `cancelled`) executions and their `node_runs` older than `FLOWBRIDGE_EXECUTION_RETENTION_DAYS` (default `30`; `0` disables). `executions.finished_at` is indexed for retention queries.
 
 ## 11. Decisions log
 

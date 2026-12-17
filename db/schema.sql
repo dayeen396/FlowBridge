@@ -79,6 +79,7 @@ CREATE TABLE executions (
 CREATE INDEX idx_executions_user_created_at ON executions (user_id, created_at DESC);
 CREATE INDEX idx_executions_workflow     ON executions (workflow_id, created_at DESC);
 CREATE INDEX idx_executions_status       ON executions (status) WHERE status IN ('queued', 'running');
+CREATE INDEX idx_executions_finished_at  ON executions (finished_at) WHERE finished_at IS NOT NULL;
 CREATE UNIQUE INDEX uq_executions_idempotency ON executions (workflow_id, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
 
