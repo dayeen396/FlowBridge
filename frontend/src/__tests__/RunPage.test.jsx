@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RunPage from "../RunPage";
 
@@ -100,5 +101,47 @@ describe("RunPage", () => {
     render(<RunPage executionId="exec-missing" onBack={vi.fn()} onOpenWorkflow={vi.fn()} />);
 
     expect(await screen.findByText("execution not found")).toBeInTheDocument();
+  });
+
+  it("shows Cancel run for running executions and transitions to cancelled on click", async () => {
+    const runningExec = {
+      id: "exec-live",
+      workflow_id: "wf-1",
+      status: "running",
+      trigger_type: "manual",
+      queued_at: "2026-12-10T10:00:00Z",
+      started_at: "2026-12-10T10:00:01Z",
+      finished_at: null,
+      error: null,
+      node_runs: [],
+    };
+    const fetchMock = vi.fn((url, init) => {
+      if (url === "/api/executions/exec-live") {
+        return Promise.resolve(jsonResponse(runningExec));
+      }
+      if (url === "/api/executions/exec-live/cancel" && init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({ ...runningExec, status: "cancelled", finished_at: "2026-12-10T10:00:05Z" }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<RunPage executionId="exec-live" onBack={vi.fn()} onOpenWorkflow={vi.fn()} />);
+
+    const cancelButton = await screen.findByRole("button", { name: /cancel run/i });
+    await user.click(cancelButton);
+
+    await waitFor(() => {
+      expect(screen.getByText("cancelled")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /cancel run/i })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/executions/exec-live/cancel",
+      expect.objectContaining({ method: "POST", credentials: "same-origin" }),
+    );
   });
 });

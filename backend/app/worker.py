@@ -49,6 +49,17 @@ def _validate_worker_startup(**_kwargs) -> None:
     validate_secret_key(logger=logger)
 
 
+def _is_execution_cancelled(parsed_id: UUID, parsed_user_id: UUID) -> bool:
+    with SessionLocal() as db:
+        status = db.scalar(
+            select(ExecutionRecord.status).where(
+                ExecutionRecord.id == parsed_id,
+                ExecutionRecord.user_id == parsed_user_id,
+            )
+        )
+    return status == ExecutionStatus.CANCELLED.value
+
+
 @celery_app.task(name="app.worker.run_execution")
 def run_execution(execution_id: str, user_id: str) -> dict[str, str]:
     workflow = None
@@ -89,6 +100,7 @@ def run_execution(execution_id: str, user_id: str) -> dict[str, str]:
                 workflow_id=workflow_id,
                 user_id=user_id,
                 credentials=DatabaseCredentialStore(user_id),
+                is_cancelled=lambda: _is_execution_cancelled(parsed_id, parsed_user_id),
             ),
             timeout=run_timeout,
         ))
@@ -199,9 +211,12 @@ def run_execution(execution_id: str, user_id: str) -> dict[str, str]:
                     )
                 )
 
+        if execution_record.status == ExecutionStatus.CANCELLED.value or final_status == ExecutionStatus.CANCELLED.value:
+            final_status = ExecutionStatus.CANCELLED.value
+            execution_error = None
         execution_record.status = final_status
         execution_record.error = execution_error
-        execution_record.finished_at = finished_at
+        execution_record.finished_at = execution_record.finished_at or finished_at
         db.commit()
 
     return {"status": final_status}

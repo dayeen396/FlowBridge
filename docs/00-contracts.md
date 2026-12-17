@@ -165,6 +165,7 @@ node_run:   pending -> running -> success | failed | skipped
 * The API creates the execution as `queued` (with `definition_snapshot` and `trigger_payload`) and enqueues its id.
 * A worker moves it to `running`, executes nodes in `topological_order`, then sets the final status.
 * The worker atomically changes `queued` to `running`, so a redelivered job never starts an already claimed execution twice.
+* `POST /api/executions/{id}/cancel` atomically transitions a `queued` or `running` execution to `cancelled` (returning `409` once terminal). A cancelled `queued` job is ignored by the worker; a `running` execution checks the cancelled flag before each node, stops executing further nodes, marks remaining nodes `skipped`, and persists final status `cancelled`.
 * `idempotency_key` (optional, from the `Idempotency-Key` header on webhooks) is unique per workflow; duplicate requests return the original execution id.
 
 ## 10. Database

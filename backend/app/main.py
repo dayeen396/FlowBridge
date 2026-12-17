@@ -1037,6 +1037,43 @@ def get_execution(
     return result
 
 
+@api.post("/executions/{execution_id}/cancel", tags=["executions"])
+def cancel_execution(
+    execution_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    updated = db.scalar(
+        update(ExecutionRecord)
+        .where(
+            ExecutionRecord.id == execution_id,
+            ExecutionRecord.user_id == user.id,
+            ExecutionRecord.status.in_(("queued", "running")),
+        )
+        .values(status="cancelled", finished_at=datetime.now(timezone.utc))
+        .returning(ExecutionRecord)
+    )
+    if updated is None:
+        existing = db.scalar(
+            select(ExecutionRecord).where(
+                ExecutionRecord.id == execution_id,
+                ExecutionRecord.user_id == user.id,
+            )
+        )
+        if existing is None:
+            raise HTTPException(status_code=404, detail="execution not found")
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "INVALID_STATE",
+                "message": f"execution in status '{existing.status}' cannot be cancelled",
+            },
+        )
+    db.commit()
+    db.refresh(updated)
+    return _public_execution(updated)
+
+
 def _public_execution(execution: ExecutionRecord) -> dict[str, Any]:
     return {
         "id": str(execution.id),

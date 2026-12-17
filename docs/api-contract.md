@@ -27,7 +27,7 @@ Errors always look like `{ "error": { "code": "...", "message": "...", "issues":
 | POST | `/workflows/{id}/run` | Manual run | Creates `queued` execution, enqueues the Celery job, returns `202 { execution_id }`. Optional body: `{ "data": {...} }`; defaults to trigger `sample_data`. |
 | GET | `/workflows/{id}/executions` | Run list | |
 | GET | `/executions/{id}` | Run detail | Execution plus its `node_runs`. Poll every 2 s. |
-| POST | `/executions/{id}/cancel` | Cancel | Only while `queued` or `running`. |
+| POST | `/executions/{id}/cancel` | Cancel | Only while `queued` or `running` (`200` updated execution; `409` if already finished). Worker stops between nodes with status `cancelled`. |
 | POST | `/hooks/{token}` (any method) | Webhook trigger | No auth, token is the secret. `202 { execution_id }`. 1 MB body limit (`413`). Optional `Idempotency-Key`. |
 | POST | `/workflows/{id}/webhook-token/rotate` | New token | Old URL stops working. |
 | GET / POST / DELETE | `/credentials` | Manage credentials | Responses never include secret fields. |

@@ -40,6 +40,7 @@ def test_workflow_routes_require_a_signed_in_user():
         ("GET", "/api/workflows/00000000-0000-0000-0000-000000000001/executions", None),
         ("POST", "/api/workflows/00000000-0000-0000-0000-000000000001/webhook-token/rotate", None),
         ("GET", "/api/executions/00000000-0000-0000-0000-000000000001", None),
+        ("POST", "/api/executions/00000000-0000-0000-0000-000000000001/cancel", None),
         ("GET", "/api/credentials", None),
         ("POST", "/api/credentials", {"name": "SMTP", "type": "smtp", "data": {"password": "secret"}}),
         ("DELETE", "/api/credentials/00000000-0000-0000-0000-000000000001", None),

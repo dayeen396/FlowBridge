@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -89,6 +90,7 @@ class WorkflowEngine:
         workflow_id: str = "local",
         user_id: str = "local",
         credentials: CredentialStore | None = None,
+        is_cancelled: Callable[[], Awaitable[bool] | bool] | None = None,
     ) -> WorkflowRunResult:
         parsed = _parse_input(workflow)
         trigger_node = next(
@@ -100,7 +102,17 @@ class WorkflowEngine:
         node_by_id = {node.id: node for node in parsed.nodes}
         result = WorkflowRunResult(status=ExecutionStatus.SUCCESS)
 
-        for node_id in topological_order(parsed):
+        ordered_nodes = topological_order(parsed)
+        for node_id in ordered_nodes:
+            if is_cancelled is not None:
+                check_result = is_cancelled()
+                cancelled = await check_result if inspect.isawaitable(check_result) else bool(check_result)
+                if cancelled:
+                    result.status = ExecutionStatus.CANCELLED
+                    for remaining_id in ordered_nodes:
+                        if remaining_id not in result.node_statuses:
+                            result.node_statuses[remaining_id] = NodeRunStatus.SKIPPED
+                    break
             node = node_by_id[node_id]
             incoming = _input_for_node(node, parsed.edges, result.outputs, payload)
             result.node_inputs[node_id] = incoming

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
   Braces,
   CheckCircle2,
   CircleDashed,
@@ -33,6 +34,7 @@ const terminal = new Set(["success", "failed", "cancelled"]);
 function StatusIcon({ status }) {
   if (status === "success") return <CheckCircle2 size={17} />;
   if (status === "failed") return <XCircle size={17} />;
+  if (status === "cancelled") return <Ban size={17} />;
   if (status === "skipped") return <SkipForward size={17} />;
   if (status === "running") return <LoaderCircle className="spin" size={17} />;
   return <CircleDashed size={17} />;
@@ -90,6 +92,21 @@ export default function RunPage({ executionId, onBack, onOpenWorkflow }) {
   const [execution, setExecution] = useState(null);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+
+  async function cancelRun() {
+    setCancelling(true);
+    try {
+      const updated = await apiRequest(`/executions/${executionId}/cancel`, { method: "POST" });
+      setExecution((current) => (current ? { ...current, ...updated } : updated));
+      setError("");
+      setLastUpdated(new Date());
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -139,9 +156,22 @@ export default function RunPage({ executionId, onBack, onOpenWorkflow }) {
           <span className="crumb-current">Run details</span>
         </div>
         {execution && (
-          <div className={`execution-status ${execution.status}`}>
-            <StatusIcon status={execution.status} />
-            {execution.status}
+          <div className="run-topbar-actions">
+            {!terminal.has(execution.status) && (
+              <button
+                type="button"
+                className="button secondary compact"
+                onClick={cancelRun}
+                disabled={cancelling}
+              >
+                <Ban size={15} />
+                <span>{cancelling ? "Cancelling…" : "Cancel run"}</span>
+              </button>
+            )}
+            <div className={`execution-status ${execution.status}`}>
+              <StatusIcon status={execution.status} />
+              {execution.status}
+            </div>
           </div>
         )}
       </header>
