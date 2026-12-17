@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from celery import Celery
+from celery.signals import worker_init
 from sqlalchemy import select, update
 
+from app.config import validate_secret_key
 from app.contracts import ErrorCode, ExecutionStatus, NodeRunStatus, TriggerPayload, parse_workflow
 from app.database import ExecutionRecord, NodeRunRecord, SessionLocal
 from app.engine import WorkflowEngine
@@ -23,6 +25,11 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
 )
+
+
+@worker_init.connect
+def _validate_worker_startup(**_kwargs) -> None:
+    validate_secret_key(logger=logger)
 
 
 @celery_app.task(name="app.worker.run_execution")

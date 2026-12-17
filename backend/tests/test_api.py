@@ -529,3 +529,148 @@ def test_save_workflow_accepts_owned_references_and_expressions():
 
     assert response.status_code == 201
     assert expr_response.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "http://127.0.0.1:8000/mcp",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5:8000/mcp",
+        "http://[::1]:8000/mcp",
+        "http://localhost:8000/mcp",
+        "http://mcp-server:8080/mcp",
+        "http://host.docker.internal:8000/mcp",
+        "http://internal-tools.local:8000/mcp",
+    ],
+)
+def test_register_mcp_server_blocks_private_and_docker_urls_by_default(monkeypatch, blocked_url):
+    monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "false")
+    user = User(id=uuid4(), github_id=1, login="alice")
+    called = []
+
+    async def fail_if_called(*_args, **_kwargs):
+        called.append(True)
+        return []
+
+    monkeypatch.setattr("app.main.discover_tools", fail_if_called)
+    db = _ref_db()
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = lambda: (yield db)
+    try:
+        response = TestClient(app).post(
+            "/api/mcp-servers",
+            json={"name": "Blocked MCP", "transport": "streamable_http", "url": blocked_url},
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert called == []
+    assert db.added == []
+
+
+def test_register_mcp_server_blocks_hostname_resolving_to_private_ip(monkeypatch):
+    import ipaddress
+
+    monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "false")
+
+    async def resolve_private(_host, _port):
+        return [ipaddress.ip_address("10.0.0.8")]
+
+    monkeypatch.setattr("app.url_safety.resolve_host_addresses", resolve_private)
+    user = User(id=uuid4(), github_id=1, login="alice")
+    db = _ref_db()
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = lambda: (yield db)
+    try:
+        response = TestClient(app).post(
+            "/api/mcp-servers",
+            json={"name": "Rebind MCP", "transport": "streamable_http", "url": "https://rebind.example.com/mcp"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 422
+    assert "public IP" in response.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "allowed_url",
+    [
+        "http://127.0.0.1:8000/mcp",
+        "http://mcp-server:8080/mcp",
+        "http://host.docker.internal:8000/mcp",
+    ],
+)
+def test_register_mcp_server_allows_private_and_docker_urls_when_flag_enabled(monkeypatch, allowed_url):
+    monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "true")
+    user = User(id=uuid4(), github_id=1, login="alice")
+
+    async def fake_discover(_server, _credential):
+        return [{"name": "ping", "description": "Ping", "input_schema": {"type": "object"}}]
+
+    monkeypatch.setattr("app.main.discover_tools", fake_discover)
+    db = _ref_db()
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = lambda: (yield db)
+    try:
+        response = TestClient(app).post(
+            "/api/mcp-servers",
+            json={"name": "Local MCP", "transport": "streamable_http", "url": allowed_url},
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 201
+    assert response.json()["url"] == allowed_url
+    assert response.json()["tools_cache"][0]["name"] == "ping"
+
+
+def test_refresh_mcp_server_enforces_url_safety_and_honors_override(monkeypatch):
+    user = User(id=uuid4(), github_id=1, login="alice")
+    server = MCPServerRecord(
+        id=uuid4(),
+        user_id=user.id,
+        name="Docker MCP",
+        transport="streamable_http",
+        url="http://mcp-server:8080/mcp",
+        tools_cache=[],
+    )
+    called = []
+
+    async def fake_discover(_server, _credential):
+        called.append(True)
+        return [{"name": "refreshed", "description": "", "input_schema": {}}]
+
+    class ServerDatabase:
+        def scalar(self, _query):
+            return server
+
+        def commit(self):
+            pass
+
+        def refresh(self, _record):
+            pass
+
+    monkeypatch.setattr("app.main.discover_tools", fake_discover)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = lambda: (yield ServerDatabase())
+    try:
+        monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "false")
+        blocked = TestClient(app).post(f"/api/mcp-servers/{server.id}/refresh")
+        assert blocked.status_code == 422
+        assert called == []
+
+        monkeypatch.setenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "true")
+        allowed = TestClient(app).post(f"/api/mcp-servers/{server.id}/refresh")
+        assert allowed.status_code == 200
+        assert allowed.json()["tools_cache"][0]["name"] == "refreshed"
+        assert len(called) == 1
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import secrets
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
@@ -41,18 +42,27 @@ from app.database import (
     get_db,
     SessionLocal,
 )
+from app.config import validate_secret_key
 from app.credentials import encrypt_credential
 from app.credentials import DatabaseCredentialStore
-from app.mcp_client import discover_tools
+from app.mcp_client import discover_tools, validate_mcp_url
+from app.url_safety import URLSafetyError
 from app.worker import celery_app
 
 logger = logging.getLogger("flowbridge.api")
-WEBHOOK_MAX_BODY_BYTES = 1_048_576  # 1 MiB
+WEBHOOK_MAX_BODY_BYTES = max(1024, int(os.getenv("FLOWBRIDGE_WEBHOOK_MAX_BODY_BYTES", str(1_048_576))))
 
-app = FastAPI(title="FlowBridge API", version="0.1.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    validate_secret_key(logger=logger)
+    yield
+
+
+app = FastAPI(title="FlowBridge API", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("FLOWBRIDGE_SECRET_KEY", "local-dev-only-change-this-secret"),
+    secret_key=validate_secret_key(logger=logger),
     session_cookie="flowbridge_session",
     same_site="lax",
     https_only=os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true",
@@ -838,6 +848,13 @@ def delete_credential(credential_id: UUID, db: Session = Depends(get_db), user: 
 
 
 async def _discover_for_user(user_id: UUID, url: str, transport: str, credential_id: UUID | None) -> list[dict[str, Any]]:
+    try:
+        await validate_mcp_url(url)
+    except URLSafetyError as exc:
+        if exc.retryable:
+            logger.info("MCP URL resolution failed for user %s: %s", user_id, exc)
+            raise HTTPException(status_code=502, detail="could not connect to MCP server or read its tools") from None
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     credential = None
     if credential_id is not None:
         with SessionLocal() as db:
@@ -853,6 +870,11 @@ async def _discover_for_user(user_id: UUID, url: str, transport: str, credential
         return await discover_tools({"url": url, "transport": transport}, credential)
     except HTTPException:
         raise
+    except URLSafetyError as exc:
+        if exc.retryable:
+            logger.info("MCP URL resolution failed for user %s: %s", user_id, exc)
+            raise HTTPException(status_code=502, detail="could not connect to MCP server or read its tools") from None
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     except Exception as exc:
         logger.info("MCP discovery failed for user %s: %s", user_id, exc)
         raise HTTPException(status_code=502, detail="could not connect to MCP server or read its tools") from None

@@ -257,6 +257,19 @@ def test_http_request_blocks_private_literal_addresses(url):
     assert "public IP" in result.node_results["request"].error.message
 
 
+@pytest.mark.parametrize("url", ["http://redis:6379/", "http://host.docker.internal:8000/", "http://localhost:8080/"])
+def test_http_request_blocks_docker_and_localhost_hostnames_by_default(url):
+    workflow = graph(
+        [node("start", "manual_trigger"), node("request", "http_request", {"url": url})],
+        [edge("e1", "start", "request")],
+    )
+
+    result = run(workflow)
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.node_results["request"].error.code == ErrorCode.HTTP_ERROR
+
+
 def test_http_request_blocks_hostname_with_any_private_dns_answer(monkeypatch):
     async def mixed_answers(_host, _port):
         return [ipaddress.ip_address("93.184.216.34"), ipaddress.ip_address("10.0.0.7")]

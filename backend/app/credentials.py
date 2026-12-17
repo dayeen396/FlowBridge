@@ -9,13 +9,14 @@ from uuid import UUID
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.config import DEFAULT_SECRET_KEY
 from app.contracts import ErrorCode
 from app.database import CredentialRecord, SessionLocal
 from app.nodes.base import NodeFailure
 
 
 def _fernet() -> Fernet:
-    secret = os.getenv("FLOWBRIDGE_SECRET_KEY", "local-dev-only-change-this-secret")
+    secret = os.getenv("FLOWBRIDGE_SECRET_KEY") or DEFAULT_SECRET_KEY
     key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
     return Fernet(key)
 

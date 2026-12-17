@@ -7,7 +7,6 @@ import os
 import asyncio
 import ipaddress
 import smtplib
-import socket
 import ssl
 from email.message import EmailMessage
 from email.utils import make_msgid
@@ -32,7 +31,12 @@ from app.contracts.params import (
     WebhookParams,
 )
 from app.nodes.base import BaseNode, NodeContext, NodeFailure, register_node
-from app.mcp_client import call_saved_tool
+from app.mcp_client import call_saved_tool, mcp_tool_error_failure
+from app.url_safety import (
+    URLSafetyError,
+    resolve_host_addresses as _default_resolve_host_addresses,
+    validate_outbound_url,
+)
 
 
 @register_node
@@ -117,43 +121,10 @@ class ConditionNode(BaseNode):
 
 
 async def _resolve_host_addresses(host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    results = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    addresses = []
-    for result in results:
-        address = result[4][0].split("%", 1)[0]
-        try:
-            parsed = ipaddress.ip_address(address)
-        except ValueError:
-            continue
-        if parsed not in addresses:
-            addresses.append(parsed)
-    return addresses
-
-
-async def _resolve_public_ip(host: str, port: int) -> str:
-    host = host.strip("[]")
-    try:
-        addresses = [ipaddress.ip_address(host)]
-    except ValueError:
-        try:
-            addresses = await _resolve_host_addresses(host, port)
-        except OSError as exc:
-            raise NodeFailure(ErrorCode.HTTP_ERROR, "HTTP request host could not be resolved", retryable=True) from exc
-    if not addresses:
-        raise NodeFailure(ErrorCode.HTTP_ERROR, "HTTP request host has no usable address", retryable=True)
-    if any(not address.is_global for address in addresses):
-        raise NodeFailure(
-            ErrorCode.HTTP_ERROR,
-            "HTTP request targets must resolve only to public IP addresses",
-        )
-    return str(addresses[0])
+    return await _default_resolve_host_addresses(host, port)
 
 
 HTTP_MAX_RESPONSE_BYTES = 2_097_152  # 2 MiB
-
-
-def _allow_private_urls() -> bool:
-    return os.getenv("FLOWBRIDGE_ALLOW_PRIVATE_URLS", "false").lower() == "true"
 
 
 def _http_max_response_bytes() -> int:
@@ -199,26 +170,22 @@ class HttpRequestNode(BaseNode):
     ) -> NodeResult:
         assert isinstance(params, HttpRequestParams)
         try:
-            target = httpx.URL(params.url)
-        except httpx.InvalidURL as exc:
-            raise NodeFailure(ErrorCode.HTTP_ERROR, "HTTP request URL is invalid") from exc
-        if target.scheme not in {"http", "https"} or not target.host or target.username or target.password:
-            raise NodeFailure(ErrorCode.HTTP_ERROR, "HTTP request URL must be HTTP(S) without embedded credentials")
-        port = target.port or (443 if target.scheme == "https" else 80)
-        hostname = target.host.strip("[]")
-        if _allow_private_urls():
-            request_url = target
-            request_headers = dict(params.headers)
-            extensions: dict[str, Any] = {}
-        else:
-            resolved_ip = await _resolve_public_ip(hostname, port)
-            request_url = target.copy_with(host=resolved_ip)
-            host_header = f"[{hostname}]" if ":" in hostname else hostname
-            if target.port is not None:
-                host_header = f"{host_header}:{target.port}"
+            validated = await validate_outbound_url(
+                params.url,
+                resolver=_resolve_host_addresses,
+                label="HTTP request",
+            )
+        except URLSafetyError as exc:
+            raise NodeFailure(ErrorCode.HTTP_ERROR, str(exc), retryable=exc.retryable) from exc
+        request_url = validated.request_url
+        if validated.host_header is not None:
             request_headers = {key: value for key, value in params.headers.items() if key.lower() != "host"}
-            request_headers["Host"] = host_header
-            extensions = {"sni_hostname": hostname} if target.scheme == "https" else {}
+            request_headers["Host"] = validated.host_header
+        else:
+            request_headers = dict(params.headers)
+        extensions: dict[str, Any] = (
+            {"sni_hostname": validated.sni_hostname} if validated.sni_hostname is not None else {}
+        )
         max_bytes = _http_max_response_bytes()
         try:
             async with httpx.AsyncClient(timeout=None, trust_env=False) as client:
@@ -324,6 +291,8 @@ class MCPToolNode(BaseNode):
     async def execute(self, input: Envelope, params: BaseModel, ctx: NodeContext) -> NodeResult:
         assert isinstance(params, McpToolParams)
         result = await call_saved_tool(ctx, params.server_id, params.tool_name, params.arguments)
+        if result.get("is_error"):
+            raise mcp_tool_error_failure(result, tool_name=params.tool_name)
         return NodeResult.ok(Envelope.of(result, node_id=ctx.node_id))
 
 

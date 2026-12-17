@@ -21,6 +21,7 @@ services:
       context: ./backend
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     environment:
+      FLOWBRIDGE_ENV: ${FLOWBRIDGE_ENV:-development}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-flowbridge}:${POSTGRES_PASSWORD:-flowbridge}@postgres:5432/${POSTGRES_DB:-flowbridge}
       REDIS_URL: redis://redis:6379/0
       FLOWBRIDGE_SECRET_KEY: ${FLOWBRIDGE_SECRET_KEY:-local-dev-only-change-this-secret}
@@ -30,6 +31,12 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FLOWBRIDGE_FRONTEND_PORT:-5173}}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       FLOWBRIDGE_RUN_TIMEOUT_SECONDS: ${FLOWBRIDGE_RUN_TIMEOUT_SECONDS:-3600}
+      FLOWBRIDGE_WEBHOOK_MAX_BODY_BYTES: ${FLOWBRIDGE_WEBHOOK_MAX_BODY_BYTES:-1048576}
+      FLOWBRIDGE_ALLOW_PRIVATE_URLS: ${FLOWBRIDGE_ALLOW_PRIVATE_URLS:-false}
+      FLOWBRIDGE_BLOCKED_HOST_SUFFIXES: ${FLOWBRIDGE_BLOCKED_HOST_SUFFIXES:-.local,.internal,.localhost,.localdomain,.home.arpa}
+      FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS: ${FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS:-20}
+      FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS: ${FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS:-60}
+      FLOWBRIDGE_MCP_ERROR_MAX_CHARS: ${FLOWBRIDGE_MCP_ERROR_MAX_CHARS:-500}
     ports:
       - "127.0.0.1:${FLOWBRIDGE_API_PORT:-8000}:8000"
     depends_on:
@@ -49,11 +56,18 @@ services:
       context: ./backend
     command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=info", "--concurrency=1"]
     environment:
+      FLOWBRIDGE_ENV: ${FLOWBRIDGE_ENV:-development}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-flowbridge}:${POSTGRES_PASSWORD:-flowbridge}@postgres:5432/${POSTGRES_DB:-flowbridge}
       REDIS_URL: redis://redis:6379/0
       FLOWBRIDGE_SECRET_KEY: ${FLOWBRIDGE_SECRET_KEY:-local-dev-only-change-this-secret}
       FLOWBRIDGE_RUN_TIMEOUT_SECONDS: ${FLOWBRIDGE_RUN_TIMEOUT_SECONDS:-3600}
+      FLOWBRIDGE_HTTP_MAX_RESPONSE_BYTES: ${FLOWBRIDGE_HTTP_MAX_RESPONSE_BYTES:-2097152}
+      FLOWBRIDGE_MAX_OUTPUT_BYTES: ${FLOWBRIDGE_MAX_OUTPUT_BYTES:-262144}
       FLOWBRIDGE_ALLOW_PRIVATE_URLS: ${FLOWBRIDGE_ALLOW_PRIVATE_URLS:-false}
+      FLOWBRIDGE_BLOCKED_HOST_SUFFIXES: ${FLOWBRIDGE_BLOCKED_HOST_SUFFIXES:-.local,.internal,.localhost,.localdomain,.home.arpa}
+      FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS: ${FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS:-20}
+      FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS: ${FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS:-60}
+      FLOWBRIDGE_MCP_ERROR_MAX_CHARS: ${FLOWBRIDGE_MCP_ERROR_MAX_CHARS:-500}
     depends_on:
       api:
         condition: service_healthy

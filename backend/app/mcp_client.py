@@ -1,6 +1,7 @@
 """Small adapter around the official MCP Python client (Streamable HTTP and SSE only)."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, TYPE_CHECKING
 from uuid import UUID
@@ -12,11 +13,17 @@ from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
+from app.config import (
+    mcp_connect_timeout_seconds,
+    mcp_error_max_chars,
+    mcp_read_timeout_seconds,
+)
 from app.contracts import ErrorCode
 from app.database import MCPServerRecord, SessionLocal
+from app.url_safety import URLSafetyError, ValidatedURL, validate_outbound_url
 
 if TYPE_CHECKING:
-    from app.nodes.base import NodeContext
+    from app.nodes.base import NodeContext, NodeFailure
 
 
 def _model_dict(value: Any) -> dict[str, Any]:
@@ -36,18 +43,142 @@ def auth_headers(credential: dict[str, Any] | None) -> dict[str, str]:
     return result
 
 
+async def validate_mcp_url(url: str) -> ValidatedURL:
+    return await validate_outbound_url(
+        url,
+        allow_fragment=False,
+        label="MCP server",
+    )
+
+
+def extract_mcp_error_text(result: dict[str, Any], *, max_chars: int | None = None) -> str:
+    """Extract and truncate human-readable error text from an MCP tool result."""
+    parts: list[str] = []
+    content = result.get("content")
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict):
+                text = block.get("text")
+                if isinstance(text, str) and text.strip():
+                    parts.append(" ".join(text.split()))
+            elif isinstance(block, str) and block.strip():
+                parts.append(" ".join(block.split()))
+
+    if not parts:
+        structured = result.get("structured")
+        if isinstance(structured, dict):
+            for key in ("error", "message", "detail"):
+                val = structured.get(key)
+                if isinstance(val, str) and val.strip():
+                    parts.append(" ".join(val.split()))
+                    break
+
+    combined = "; ".join(parts).strip()
+    if not combined:
+        return ""
+    limit = mcp_error_max_chars() if max_chars is None else max(4, max_chars)
+    if len(combined) <= limit:
+        return combined
+    return combined[: limit - 3].rstrip() + "..."
+
+
+def mcp_tool_error_failure(result: dict[str, Any], *, tool_name: str | None = None) -> NodeFailure:
+    """Build a clear, non-leaky, non-retryable NodeFailure for a tool-reported error."""
+    from app.nodes.base import NodeFailure
+
+    error_text = extract_mcp_error_text(result)
+    prefix = f"MCP tool '{tool_name}' returned an error" if tool_name else "MCP tool returned an error"
+    message = f"{prefix}: {error_text}" if error_text else prefix
+    return NodeFailure(ErrorCode.MCP_ERROR, message, retryable=False)
+
+
+def _is_connection_error(exc: BaseException, _seen: set[int] | None = None) -> bool:
+    seen = set() if _seen is None else _seen
+    if id(exc) in seen:
+        return False
+    seen.add(id(exc))
+
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_is_connection_error(sub, seen) for sub in exc.exceptions)
+    if isinstance(exc, (httpx.TransportError, httpx.TimeoutException, OSError, TimeoutError, ConnectionError, asyncio.TimeoutError)):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    if exc.__cause__ is not None and _is_connection_error(exc.__cause__, seen):
+        return True
+    return False
+
+
+def _pinned_request_hooks(validated: ValidatedURL) -> dict[str, list[Any]]:
+    if validated.resolved_ip is None:
+        return {}
+
+    async def enforce_pinned_target(request: httpx.Request) -> None:
+        if request.url.host != validated.resolved_ip:
+            raise URLSafetyError("MCP server redirected to an unvalidated host")
+        if validated.sni_hostname is not None:
+            request.extensions["sni_hostname"] = validated.sni_hostname
+
+    return {"request": [enforce_pinned_target]}
+
+
+def _prepare_headers(credential: dict[str, Any] | None, validated: ValidatedURL) -> dict[str, str]:
+    headers = auth_headers(credential)
+    if validated.host_header is not None:
+        headers = {k: v for k, v in headers.items() if k.lower() != "host"}
+        headers["Host"] = validated.host_header
+    return headers
+
+
 @asynccontextmanager
 async def open_session(server: dict[str, Any], credential: dict[str, Any] | None = None) -> AsyncIterator[ClientSession]:
-    headers = auth_headers(credential)
+    validated = await validate_mcp_url(server["url"])
+    headers = _prepare_headers(credential, validated)
+    event_hooks = _pinned_request_hooks(validated)
+    connect_timeout = mcp_connect_timeout_seconds()
+    read_timeout = mcp_read_timeout_seconds()
+    target_url = str(validated.request_url)
+
+    client_kwargs: dict[str, Any] = {
+        "trust_env": False,
+        "follow_redirects": False,
+    }
+    if event_hooks:
+        client_kwargs["event_hooks"] = event_hooks
+
     if server["transport"] == "streamable_http":
-        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(20, read=60)) as http_client:
-            transport = streamable_http_client(server["url"], http_client=http_client)
+        async with httpx.AsyncClient(
+            headers=headers,
+            timeout=httpx.Timeout(connect_timeout, read=read_timeout),
+            **client_kwargs,
+        ) as http_client:
+            transport = streamable_http_client(target_url, http_client=http_client)
             async with transport as (read_stream, write_stream, _get_session_id):
                 async with ClientSession(read_stream, write_stream) as session:
                     await session.initialize()
                     yield session
         return
-    transport = sse_client(url=server["url"], headers=headers, timeout=20, sse_read_timeout=60)
+
+    def sse_http_client_factory(
+        headers: dict[str, str] | None = None,
+        timeout: httpx.Timeout | None = None,
+        auth: httpx.Auth | None = None,
+    ) -> httpx.AsyncClient:
+        kwargs: dict[str, Any] = dict(client_kwargs)
+        kwargs["timeout"] = timeout or httpx.Timeout(connect_timeout, read=read_timeout)
+        if headers is not None:
+            kwargs["headers"] = headers
+        if auth is not None:
+            kwargs["auth"] = auth
+        return httpx.AsyncClient(**kwargs)
+
+    transport = sse_client(
+        url=target_url,
+        headers=headers,
+        timeout=connect_timeout,
+        sse_read_timeout=read_timeout,
+        httpx_client_factory=sse_http_client_factory,
+    )
     async with transport as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
@@ -108,9 +239,21 @@ async def call_saved_tool(ctx: NodeContext, server_id: str, tool_name: str, argu
         validate_json_schema(arguments, tool.get("input_schema", {}))
     except JsonSchemaValidationError as exc:
         raise NodeFailure(ErrorCode.VALIDATION_ERROR, f"MCP tool arguments are invalid: {exc.message}") from exc
+    try:
+        await validate_mcp_url(server["url"])
+    except URLSafetyError as exc:
+        raise NodeFailure(ErrorCode.MCP_ERROR, str(exc), retryable=exc.retryable) from None
     credential = await ctx.credentials.get(credential_id) if credential_id else None
     try:
         result = await call_tool(server, credential, tool_name, arguments)
+    except NodeFailure:
+        raise
+    except URLSafetyError as exc:
+        raise NodeFailure(ErrorCode.MCP_ERROR, str(exc), retryable=exc.retryable) from None
     except Exception as exc:
-        raise NodeFailure(ErrorCode.MCP_ERROR, f"MCP tool call failed: {exc}", retryable=True) from exc
+        if _is_connection_error(exc):
+            raise NodeFailure(ErrorCode.MCP_ERROR, "Could not connect to MCP server", retryable=True) from exc
+        raise NodeFailure(ErrorCode.MCP_ERROR, "MCP tool call failed", retryable=False) from exc
+    if result.get("is_error"):
+        raise mcp_tool_error_failure(result, tool_name=tool_name)
     return result
