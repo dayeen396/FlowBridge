@@ -30,10 +30,18 @@ backend/tests/              pytest contract, API, and engine coverage
 ## Run the tests
 
 ```bash
+# Backend (unit/integration + 85% coverage gate)
 cd backend
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m pytest
+python -m pytest -q --cov=app --cov-fail-under=85
+
+# Frontend (ESLint, Vitest + React Testing Library, Vite build)
+cd ../frontend
+npm ci
+npm run lint
+npm test
+npm run build
 ```
 
 The in-memory engine and its pytest-only tests are in `backend/app/engine/` and `backend/tests/test_engine.py`.
@@ -48,18 +56,30 @@ After editing anything in `backend/app/contracts/`, regenerate the shared files:
 python scripts/export_contracts.py
 ```
 
-## Run the Step 1 stack
+## Run the stack (macOS & Linux)
 
-Install Docker Desktop (or Docker Engine with the Compose plugin), then run from the repository root:
+### Prerequisites
+* **macOS**: Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Colima / OrbStack with the Compose v2 plugin) and make sure the Docker daemon is running.
+* **Linux**: Install Docker Engine and the Compose v2 plugin (`docker compose version`). Add your user to the `docker` group (or prefix commands with `sudo`).
+
+### Start the stack
+
+From the repository root:
 
 ```bash
-docker compose up --build
+cp .env.example .env
+# Generate a strong FLOWBRIDGE_SECRET_KEY and set POSTGRES_PASSWORD in .env:
+python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
+
+docker compose build
+docker compose up -d --wait
+docker compose ps
 ```
 
 To also start a local Mailpit inbox at <http://localhost:8025> for testing **Send Email** nodes (SMTP host `mailpit`, port `1025`, STARTTLS off):
 
 ```bash
-docker compose --profile demo up --build
+docker compose --profile demo up --build -d --wait
 ```
 
 The first API startup applies the Alembic migrations before serving requests. Once healthy:
@@ -67,29 +87,42 @@ The first API startup applies the Alembic migrations before serving requests. On
 * Frontend: <http://localhost:5173>
 * API health: <http://localhost:8000/health>
 
-The Compose stack includes the React/Vite frontend, FastAPI API, Celery worker, Redis broker, and PostgreSQL database.
-PostgreSQL and Redis are available to the other services on the Compose network and are not published to the host.
+The Compose stack includes the React/Vite frontend, FastAPI API, Celery worker, Redis broker (with append-only persistence on the `redis_data` named volume), and PostgreSQL database (`postgres_data` named volume). Long-running services use `restart: unless-stopped`. PostgreSQL and Redis remain on the internal Compose network and are never published to the host.
 The local database credentials in `compose.yaml` are development defaults; configure `POSTGRES_USER`, `POSTGRES_PASSWORD`,
-and `POSTGRES_DB` for your environment. The named `postgres_data` volume preserves database data across restarts.
+and `POSTGRES_DB` for your environment.
 If a custom database password contains URL-reserved characters, also set `DATABASE_URL` with URL-encoded credentials.
 Set `FLOWBRIDGE_FRONTEND_PORT` or `FLOWBRIDGE_API_PORT` if the default host ports are already in use.
 
 For GitHub sign-in, register an OAuth App with callback URL
 `http://localhost:8000/api/auth/github/callback`, then configure `GITHUB_CLIENT_ID`,
 `GITHUB_CLIENT_SECRET`, and a strong `FLOWBRIDGE_SECRET_KEY` in your local `.env` file.
-For production, use HTTPS, set `SESSION_COOKIE_SECURE=true`, and configure the public callback
-and `FRONTEND_URL`. The Compose OAuth/session defaults are only for local development.
+For production, set `FLOWBRIDGE_ENV=production`, use HTTPS, set `SESSION_COOKIE_SECURE=true`, and configure the public callback
+and `FRONTEND_URL`. Startup refuses to boot in `production` if `FLOWBRIDGE_SECRET_KEY` is missing or left at a default value.
 
-Stop the services with `docker compose down`. To also discard the local database, explicitly remove the volume with
-`docker compose down --volumes`.
-
-To run tests locally:
+Stop the services while keeping data:
 
 ```bash
-cd backend
-pip install -r requirements.txt
-python -m pytest
+docker compose down
 ```
+
+### Wiping volumes when changing the database password
+
+PostgreSQL only initializes `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` when the `postgres_data` volume is empty. If you change `POSTGRES_PASSWORD` (or `POSTGRES_USER` / `POSTGRES_DB`) in `.env` after the stack has already started once, the API and worker will fail to authenticate until you either wipe the volumes or alter the password in place:
+
+* **Fresh reset (deletes all stored workflows, executions, credentials, and Redis AOF state):**
+
+  ```bash
+  docker compose down -v
+  docker compose up --build -d --wait
+  ```
+
+* **Keep existing data (rotate password in place):** Update the role password inside PostgreSQL before editing `.env`, then recreate `api` and `worker`:
+
+  ```bash
+  docker compose exec postgres psql -U "${POSTGRES_USER:-flowbridge}" -d "${POSTGRES_DB:-flowbridge}" -c "ALTER USER \"${POSTGRES_USER:-flowbridge}\" WITH PASSWORD 'your-new-password';"
+  # Now update POSTGRES_PASSWORD in .env, then restart the app containers:
+  docker compose up -d api worker
+  ```
 
 To run the end-to-end webhook smoke test against a running Compose stack:
 
