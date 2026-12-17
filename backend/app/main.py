@@ -46,6 +46,13 @@ from app.config import validate_secret_key
 from app.credentials import encrypt_credential
 from app.credentials import DatabaseCredentialStore
 from app.mcp_client import discover_tools, validate_mcp_url
+from app.rate_limit import (
+    DEFAULT_RATE_LIMIT_AUTH_CALLBACK,
+    DEFAULT_RATE_LIMIT_AUTH_LOGIN,
+    DEFAULT_RATE_LIMIT_WEBHOOK,
+    DEFAULT_RATE_LIMIT_WORKFLOW_RUN,
+    rate_limit,
+)
 from app.url_safety import URLSafetyError
 from app.worker import celery_app
 
@@ -115,6 +122,7 @@ async def http_error_handler(_request: Request, exc: StarletteHTTPException) -> 
             409: "VERSION_CONFLICT",
             413: "PAYLOAD_TOO_LARGE",
             422: "VALIDATION_ERROR",
+            429: "RATE_LIMITED",
             502: "OAUTH_ERROR",
             503: "SERVICE_UNAVAILABLE",
         }.get(exc.status_code, "HTTP_ERROR")
@@ -252,7 +260,11 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@api.get("/auth/github/login", tags=["auth"])
+@api.get(
+    "/auth/github/login",
+    tags=["auth"],
+    dependencies=[Depends(rate_limit("auth_login", "FLOWBRIDGE_RATE_LIMIT_AUTH_LOGIN", DEFAULT_RATE_LIMIT_AUTH_LOGIN))],
+)
 def github_login(request: Request) -> RedirectResponse:
     client_id = _required_setting("GITHUB_CLIENT_ID")
     _required_setting("GITHUB_CLIENT_SECRET")
@@ -273,7 +285,11 @@ def github_login(request: Request) -> RedirectResponse:
     return RedirectResponse(f"https://github.com/login/oauth/authorize?{query}", status_code=302)
 
 
-@api.get("/auth/github/callback", tags=["auth"])
+@api.get(
+    "/auth/github/callback",
+    tags=["auth"],
+    dependencies=[Depends(rate_limit("auth_callback", "FLOWBRIDGE_RATE_LIMIT_AUTH_CALLBACK", DEFAULT_RATE_LIMIT_AUTH_CALLBACK))],
+)
 def github_callback(
     request: Request,
     code: str | None = None,
@@ -648,7 +664,12 @@ def set_workflow_active(
     return _public_workflow(record, include_definition=True)
 
 
-@api.post("/workflows/{workflow_id}/run", status_code=202, tags=["executions"])
+@api.post(
+    "/workflows/{workflow_id}/run",
+    status_code=202,
+    tags=["executions"],
+    dependencies=[Depends(rate_limit("workflow_run", "FLOWBRIDGE_RATE_LIMIT_WORKFLOW_RUN", DEFAULT_RATE_LIMIT_WORKFLOW_RUN))],
+)
 def run_workflow(
     workflow_id: UUID,
     body: RunRequest | None = Body(default=None),
@@ -740,7 +761,13 @@ async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-@api.api_route("/hooks/{token}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], status_code=202, tags=["triggers"])
+@api.api_route(
+    "/hooks/{token}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    status_code=202,
+    tags=["triggers"],
+    dependencies=[Depends(rate_limit("webhook", "FLOWBRIDGE_RATE_LIMIT_WEBHOOK", DEFAULT_RATE_LIMIT_WEBHOOK))],
+)
 async def webhook_trigger(token: str, request: Request, db: Session = Depends(get_db)) -> dict[str, str]:
     workflow_record = db.scalar(select(WorkflowRecord).where(WorkflowRecord.webhook_token == token, WorkflowRecord.is_active.is_(True)))
     if workflow_record is None:
