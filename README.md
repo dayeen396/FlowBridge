@@ -1,68 +1,77 @@
 # FlowBridge
 
-A visual workflow automation platform with MCP integration, built for SPL-2 (IIT, University of Dhaka).
+FlowBridge is a self-hosted visual workflow automation platform with native Model Context Protocol (MCP) integration, built with FastAPI, Celery, Redis, PostgreSQL, React Flow, and Docker Compose.
 
-## Build plan
+## Features
 
-| Step | Deliverable | Status |
-|---|---|---|
-| 0 | Contracts: workflow JSON, data envelope, node interface, DB schema, API draft | **done (this delivery)** |
-| 1 | Docker Compose skeleton: frontend, api, worker, redis, postgres, migrations | **done** |
-| 2 | Workflow engine (pure Python) with the first nodes | **done** |
-| 3 | API plus queue plus GitHub auth | **done** |
-| 4 | React Flow editor and run viewer | **done** |
-| 5 | Webhook delivery, idempotency, email | **done** |
-| 6 | MCP integration | **done** |
-| 7 | Hardening and docs | **done** |
+* **Visual DAG Workflow Editor**: Build, validate, save (with optimistic locking), export, and import workflows on a React Flow canvas.
+* **Built-in Nodes**: `manual_trigger`, `webhook`, `http_request`, `data_processing` (`set`, `pick`, `rename`, `parse_json`), `condition` (`true` / `false` branching), `send_email` (SMTP / STARTTLS / SSL), and `mcp_tool`.
+* **Safe Path-Only Expressions**: Reference `{{ item.* }}`, `{{ items }}`, `{{ trigger.* }}`, `{{ nodes.<id>.items }}`, and `{{ execution.id }}` without `eval` or arbitrary code execution.
+* **MCP Integration (Streamable HTTP & SSE)**: Connect remote MCP servers with optional encrypted `mcp_auth` credentials, cache tool JSON Schemas to generate argument forms, show last-refreshed timestamps, and auto-refresh once on unknown-tool misses (`stdio` is intentionally unsupported).
+* **Reliable Background Execution**: Celery workers atomically claim `queued -> running` runs from immutable workflow snapshots, record per-attempt `node_runs`, support retries/timeouts, support cooperative **Cancel run** between nodes (`POST /api/executions/{id}/cancel`), and prune expired finished runs on a Celery Beat retention schedule.
+* **Webhook Triggers**: Per-workflow rotatable secret tokens (`/api/hooks/{token}`), active/paused toggle, 1 MiB body limit (`413`), and `Idempotency-Key` deduplication.
+* **Portable Export & Import**: Export workflows (`GET /api/workflows/{id}/export`) with credential and MCP server UUIDs stripped to names; import (`POST /api/workflows/import`) with `workflow.schema.json` validation and owned-name resolution.
+* **Security Hardening**: GitHub OAuth session auth, CSRF `Origin`/`Referer` enforcement against `FRONTEND_URL`, configurable per-IP rate limiting (Redis with in-memory fallback), Fernet-encrypted credentials at rest, DNS-pinned SSRF blocking for HTTP & MCP URLs (including Docker/private hostnames unless `FLOWBRIDGE_ALLOW_PRIVATE_URLS=true`), and production startup refusal on missing/default `FLOWBRIDGE_SECRET_KEY`.
 
-## What is in Step 0
+## Architecture
 
+```mermaid
+flowchart LR
+    User["Browser (React + Vite)"] -->|"HTTPS / HTTP :5173"| Frontend["Frontend (Nginx)"]
+    Ext["External Webhook Caller"] -->|"/api/hooks/{token}"| Frontend
+    Frontend -->|"/api/* proxy"| API["FastAPI API :8000"]
+    API <-->|"Sessions, Workflows, Runs, Encrypted Creds"| Postgres[("PostgreSQL 16 (internal)")]
+    API -->|"Enqueue tasks & Rate limits"| Redis[("Redis 7 AOF (internal)")]
+    API -->|"GitHub OAuth"| GitHub["GitHub OAuth API"]
+    API -->|"MCP tools/list"| MCP["Remote MCP Servers (HTTP/SSE)"]
+    Redis -->|"Broker"| Worker["Celery Worker + Beat"]
+    Worker <-->|"Claim runs, Cancellation check, Retention cleanup"| Postgres
+    Worker -->|"DNS-pinned HTTP(S)"| ExternalHTTP["External HTTP APIs"]
+    Worker -->|"SMTP / STARTTLS / SSL"| SMTP["SMTP / Mailpit"]
+    Worker -->|"MCP tools/call"| MCP
 ```
-docs/00-contracts.md        the contracts, read this first
-docs/api-contract.md        REST API draft
-contracts/                  generated JSON Schemas, node catalog, 4 example workflows
+
+## Repository Layout
+
+```text
+backend/
+  app/
+    main.py                 FastAPI bootstrap, middleware, error handlers
+    routers/                Domain routers (auth, workflows, executions, credentials, mcp, webhooks, health)
+    contracts/              Pydantic v2 contracts & DAG validator (single source of truth)
+    engine/                 Pure-Python topological runner & path-only expression resolver
+    nodes/                  BaseNode interface & built-in node implementations
+    mcp_client.py           Official MCP SDK adapter (Streamable HTTP & SSE only)
+    url_safety.py           Shared DNS-pinned SSRF & Docker/private host blocker
+    rate_limit.py           Configurable per-IP fixed-window limiter (Redis + memory fallback)
+    csrf.py                 Origin/Referer CSRF middleware
+    credentials.py          Per-owner Fernet credential encryption
+    worker.py               Celery worker task & Beat retention cleanup
+    config.py               Centralized env configuration & startup safety checks
+  migrations/               Alembic database migrations
+  scripts/export_contracts.py
+  tests/                    Pytest unit, integration, authz, OAuth, MCP, and worker tests
+contracts/                  Generated JSON Schemas, node catalog, and example workflows
 db/schema.sql               PostgreSQL reference schema
-backend/app/contracts/      Pydantic models (source of truth), graph validator
-backend/app/nodes/base.py   BaseNode, NodeContext, node registry
-backend/tests/              pytest contract, API, and engine coverage
+docs/                       Contracts, API spec, architecture notes, decision log
+frontend/
+  src/
+    App.jsx                 Auth gate & workflow dashboard
+    WorkflowEditor.jsx      Workflow editor composition
+    editor/                 Toolbar, canvas, inspector, MCP panel, dialogs, state hook
+    RunPage.jsx             Live-polling execution viewer with Cancel run support
+    __tests__/              Vitest + React Testing Library UI tests
+scripts/e2e_compose.py      Docker Compose end-to-end webhook smoke test
 ```
 
-## Run the tests
-
-```bash
-# Backend (unit/integration + 85% coverage gate)
-cd backend
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python -m pytest -q --cov=app --cov-fail-under=85
-
-# Frontend (ESLint, Vitest + React Testing Library, Vite build)
-cd ../frontend
-npm ci
-npm run lint
-npm test
-npm run build
-```
-
-The in-memory engine and its pytest-only tests are in `backend/app/engine/` and `backend/tests/test_engine.py`.
-The engine validates workflow JSON, executes registered nodes in topological order, passes `Envelope` outputs
-along active edges, and records in-memory node results and skipped states. The first implementation includes
-manual/webhook triggers, data processing, conditions, and HTTP requests; database persistence remains for the API/worker steps.
-Run just the engine tests with `python -m pytest tests/test_engine.py` from `backend/`.
-
-After editing anything in `backend/app/contracts/`, regenerate the shared files:
-
-```bash
-python scripts/export_contracts.py
-```
-
-## Run the stack (macOS & Linux)
+## Run the Stack (macOS & Linux)
 
 ### Prerequisites
+
 * **macOS**: Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Colima / OrbStack with the Compose v2 plugin) and make sure the Docker daemon is running.
 * **Linux**: Install Docker Engine and the Compose v2 plugin (`docker compose version`). Add your user to the `docker` group (or prefix commands with `sudo`).
 
-### Start the stack
+### Start the Stack
 
 From the repository root:
 
@@ -82,32 +91,22 @@ To also start a local Mailpit inbox at <http://localhost:8025> for testing **Sen
 docker compose --profile demo up --build -d --wait
 ```
 
-The first API startup applies the Alembic migrations before serving requests. Once healthy:
+The API applies Alembic migrations automatically during startup. Once healthy:
 
 * Frontend: <http://localhost:5173>
 * API health: <http://localhost:8000/health>
 
-The Compose stack includes the React/Vite frontend, FastAPI API, Celery worker, Redis broker (with append-only persistence on the `redis_data` named volume), and PostgreSQL database (`postgres_data` named volume). Long-running services use `restart: unless-stopped`. PostgreSQL and Redis remain on the internal Compose network and are never published to the host.
-The local database credentials in `compose.yaml` are development defaults; configure `POSTGRES_USER`, `POSTGRES_PASSWORD`,
-and `POSTGRES_DB` for your environment.
-If a custom database password contains URL-reserved characters, also set `DATABASE_URL` with URL-encoded credentials.
-Set `FLOWBRIDGE_FRONTEND_PORT` or `FLOWBRIDGE_API_PORT` if the default host ports are already in use.
+Long-running services (`frontend`, `api`, `worker`, `redis`, `postgres`) use `restart: unless-stopped`. PostgreSQL (`postgres_data`) and Redis with append-only persistence (`redis_data`) remain on the internal Compose network and are never published to the host.
 
-For GitHub sign-in, register an OAuth App with callback URL
-`http://localhost:8000/api/auth/github/callback`, then configure `GITHUB_CLIENT_ID`,
-`GITHUB_CLIENT_SECRET`, and a strong `FLOWBRIDGE_SECRET_KEY` in your local `.env` file.
-For production, set `FLOWBRIDGE_ENV=production`, use HTTPS, set `SESSION_COOKIE_SECURE=true`, and configure the public callback
-and `FRONTEND_URL`. Startup refuses to boot in `production` if `FLOWBRIDGE_SECRET_KEY` is missing or left at a default value.
-
-Stop the services while keeping data:
+Stop services while keeping stored data:
 
 ```bash
 docker compose down
 ```
 
-### Wiping volumes when changing the database password
+### Wiping Volumes When Changing the Database Password
 
-PostgreSQL only initializes `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` when the `postgres_data` volume is empty. If you change `POSTGRES_PASSWORD` (or `POSTGRES_USER` / `POSTGRES_DB`) in `.env` after the stack has already started once, the API and worker will fail to authenticate until you either wipe the volumes or alter the password in place:
+PostgreSQL only initializes `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` when the `postgres_data` volume is empty. If you change `POSTGRES_PASSWORD` (or `POSTGRES_USER` / `POSTGRES_DB`) in `.env` after the stack has already started once, the API and worker will fail to authenticate until you either wipe the volumes or rotate the password in place:
 
 * **Fresh reset (deletes all stored workflows, executions, credentials, and Redis AOF state):**
 
@@ -119,90 +118,93 @@ PostgreSQL only initializes `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_
 * **Keep existing data (rotate password in place):** Update the role password inside PostgreSQL before editing `.env`, then recreate `api` and `worker`:
 
   ```bash
-  docker compose exec postgres psql -U "${POSTGRES_USER:-flowbridge}" -d "${POSTGRES_DB:-flowbridge}" -c "ALTER USER \"${POSTGRES_USER:-flowbridge}\" WITH PASSWORD 'your-new-password';"
+  docker compose exec postgres psql -U "${POSTGRES_USER:-flowbridge}" -d "${POSTGRES_DB:-flowbridge}" \
+    -c "ALTER USER \"${POSTGRES_USER:-flowbridge}\" WITH PASSWORD 'your-new-password';"
   # Now update POSTGRES_PASSWORD in .env, then restart the app containers:
   docker compose up -d api worker
   ```
 
-To run the end-to-end webhook smoke test against a running Compose stack:
+### End-to-End Compose Smoke Test
+
+With the stack running:
 
 ```bash
 python3 scripts/e2e_compose.py
 ```
 
-## Step 4 frontend
+## Environment Variables
 
-The editor is available at <http://localhost:5173> when the Compose stack is running. Sign in with the configured
-GitHub OAuth app, create or open a workflow, add and connect nodes, edit node parameters in the inspector, and save
-or run the workflow. Execution details are available at the run page; it refreshes every two seconds until the run
-reaches a terminal status.
+Copy [.env.example](.env.example) to `.env`. All runtime limits and security policies have safe defaults:
 
-The frontend production bundle can be checked locally with `npm --prefix frontend ci` followed by
-`npm --prefix frontend run build`.
+| Variable | Default | Purpose |
+|---|---|---|
+| `FLOWBRIDGE_ENV` | `development` | Set to `production` when deploying; refuses startup if `FLOWBRIDGE_SECRET_KEY` is missing or default. |
+| `FLOWBRIDGE_SECRET_KEY` | dev default | Strong random secret shared by API and worker for sessions and Fernet credential encryption. |
+| `SESSION_COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS. |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `flowbridge` | PostgreSQL credentials and database name (URL-encode special characters in `DATABASE_URL` if needed). |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | _(empty)_ | GitHub OAuth App credentials. |
+| `GITHUB_REDIRECT_URI` | `http://localhost:8000/api/auth/github/callback` | Must match the GitHub OAuth App callback URL exactly. |
+| `FRONTEND_URL` | `http://localhost:5173` | Public frontend origin used for OAuth redirects and CSRF `Origin`/`Referer` checks. |
+| `FLOWBRIDGE_FRONTEND_PORT` / `FLOWBRIDGE_API_PORT` / `FLOWBRIDGE_MAILPIT_PORT` | `5173` / `8000` / `8025` | Localhost host ports published by Compose. |
+| `FLOWBRIDGE_ALLOW_PRIVATE_URLS` | `false` | Set `true` only for local dev/demo workflows targeting private-network or Docker HTTP/MCP endpoints. |
+| `FLOWBRIDGE_BLOCKED_HOST_SUFFIXES` | `.local,.internal,.localhost,.localdomain,.home.arpa` | Hostname suffixes blocked when `FLOWBRIDGE_ALLOW_PRIVATE_URLS=false`. |
+| `FLOWBRIDGE_RUN_TIMEOUT_SECONDS` | `3600` | Maximum total duration for a single workflow execution. |
+| `FLOWBRIDGE_WEBHOOK_MAX_BODY_BYTES` | `1048576` | Maximum webhook request payload size (`413` above limit). |
+| `FLOWBRIDGE_HTTP_MAX_RESPONSE_BYTES` | `2097152` | Maximum streamed HTTP Request node response size. |
+| `FLOWBRIDGE_MAX_OUTPUT_BYTES` | `262144` | Maximum stored output envelope size per node before truncation. |
+| `FLOWBRIDGE_MCP_CONNECT_TIMEOUT_SECONDS` | `20` | MCP HTTP/SSE connect timeout. |
+| `FLOWBRIDGE_MCP_READ_TIMEOUT_SECONDS` | `60` | MCP HTTP/SSE read timeout. |
+| `FLOWBRIDGE_MCP_ERROR_MAX_CHARS` | `500` | Maximum characters kept from MCP tool-reported errors. |
+| `FLOWBRIDGE_RATE_LIMIT_ENABLED` | `true` | Enable or disable per-IP rate limiting. |
+| `FLOWBRIDGE_RATE_LIMIT_STORAGE` | `auto` | `auto` (Redis with in-memory fallback), `redis`, or `memory`. |
+| `FLOWBRIDGE_TRUST_PROXY_HEADERS` | `false` | Set `true` only behind a trusted reverse proxy setting `X-Forwarded-For` / `X-Real-IP`. |
+| `FLOWBRIDGE_RATE_LIMIT_AUTH_LOGIN` | `30/minute` | Per-IP rate limit on `GET /api/auth/github/login`. |
+| `FLOWBRIDGE_RATE_LIMIT_AUTH_CALLBACK` | `30/minute` | Per-IP rate limit on `GET /api/auth/github/callback`. |
+| `FLOWBRIDGE_RATE_LIMIT_WORKFLOW_RUN` | `60/minute` | Per-IP rate limit on `POST /api/workflows/{id}/run`. |
+| `FLOWBRIDGE_RATE_LIMIT_WEBHOOK` | `120/minute` | Per-IP rate limit on `/api/hooks/{token}`. |
+| `FLOWBRIDGE_CSRF_ORIGIN_CHECK` | `true` | Enforce `Origin`/`Referer` validation on cookie-authenticated `/api` mutations (excluding `/api/hooks/*`). |
+| `FLOWBRIDGE_ALLOWED_ORIGINS` | _(empty)_ | Optional comma-separated extra origins allowed alongside `FRONTEND_URL`. |
+| `FLOWBRIDGE_EXECUTION_RETENTION_DAYS` | `30` | Delete finished executions and `node_runs` older than N days (`0` disables). |
+| `FLOWBRIDGE_RETENTION_CLEANUP_INTERVAL_SECONDS` | `86400` | Celery Beat interval between retention cleanup runs. |
+| `FLOWBRIDGE_RETENTION_BATCH_SIZE` | `500` | Maximum expired executions deleted per transaction batch. |
 
-## Step 5 triggers and reliability
+## Development & Testing
 
-Saved workflows with a Webhook trigger show a copyable URL in the editor. Rotate its token there to invalidate
-the previous URL. Webhook requests must use the trigger's configured method; send `Idempotency-Key` to reuse
-the original execution for a retried delivery. Duplicate Celery deliveries cannot claim an execution already
-marked `running`.
+```bash
+# Backend tests + coverage gate (>= 85%)
+cd backend
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m pytest -q --cov=app --cov-fail-under=85
 
-Node retry and timeout settings are available in the node inspector. Total workflow time is capped by
-`FLOWBRIDGE_RUN_TIMEOUT_SECONDS` (default 3600). Send Email nodes use an SMTP credential created from the
-node inspector; credential secrets are encrypted with a key derived from `FLOWBRIDGE_SECRET_KEY` and are
-never returned by the API. Configure the same secret key for the API and worker.
+# Regenerate contracts after editing backend/app/contracts/
+python scripts/export_contracts.py
 
-## Step 6 MCP integration
+# Frontend lint, unit tests, and production build
+cd ../frontend
+npm ci
+npm run lint
+npm test
+npm run build
+```
 
-Open **MCP servers** in the workflow editor, add a server URL using Streamable HTTP or SSE, and optionally
-provide a bearer token. FlowBridge connects and caches the server's tool names, descriptions, and input schemas.
-Refresh the cache after the remote server changes its tools. Add an MCP Tool node, select the server and tool,
-and configure the generated argument fields; the worker reconnects to the server to call the selected tool.
+GitHub Actions (`.github/workflows/ci.yml`) runs three jobs on every push and PR: backend tests with an 85% coverage gate, frontend lint/test/build, and a full Docker Compose E2E job (`docker compose build`, `docker compose up -d --wait`, `python scripts/e2e_compose.py`, logs on failure, and `docker compose down -v`).
 
-## Self-hosting
+## Self-Hosting Checklist
 
-1. Install Docker Engine with the Compose plugin or Docker Desktop, then clone this repository.
-2. Create a local environment file and replace the database password and secret:
+1. Set `FLOWBRIDGE_ENV=production`, a strong unique `FLOWBRIDGE_SECRET_KEY` (identical on `api` and `worker`), and strong `POSTGRES_PASSWORD`.
+2. Serve behind TLS/HTTPS, set `SESSION_COOKIE_SECURE=true`, and set `FRONTEND_URL` and `GITHUB_REDIRECT_URI` to your public HTTPS URLs.
+3. Keep `FLOWBRIDGE_ALLOW_PRIVATE_URLS=false` unless you explicitly need private-network HTTP/MCP targets.
+4. Set `FLOWBRIDGE_TRUST_PROXY_HEADERS=true` only when a trusted reverse proxy strips/rewrites `X-Forwarded-For`.
+5. Back up the `postgres_data` volume regularly; workflow definitions, execution history, and encrypted credentials are stored there.
 
-   ```bash
-   cp .env.example .env
-   python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
-   ```
+## Demo Workflow
 
-   Put the generated value in `FLOWBRIDGE_SECRET_KEY`. Keep this value stable and set the same value for the API
-   and worker. It protects sessions and encrypts credentials.
-3. Create a GitHub OAuth App with callback URL `http://localhost:8000/api/auth/github/callback`. Add its client ID
-   and secret to `.env`. For remote hosting, set `GITHUB_REDIRECT_URI`, `FRONTEND_URL`, and
-   `SESSION_COOKIE_SECURE=true` to the HTTPS URLs you serve.
-4. Start the stack from the project root:
-
-   ```bash
-   docker compose up --build -d
-   docker compose ps
-   ```
-
-   The API applies database migrations during startup. Open <http://localhost:5173>; health is at
-   <http://localhost:8000/health>. Follow startup logs with `docker compose logs -f api worker`.
-5. Sign in through GitHub, create a workflow, and run the demo described below. PostgreSQL and Redis stay on the
-   internal Compose network. Change the host ports with `FLOWBRIDGE_FRONTEND_PORT` and `FLOWBRIDGE_API_PORT`.
-6. Stop services with `docker compose down`. This preserves database data. To delete all stored data as well,
-   run `docker compose down --volumes`.
-
-Before exposing a host publicly, use strong unique database credentials and `FLOWBRIDGE_SECRET_KEY`, configure
-HTTPS and secure cookies, and restrict access to ports 5173 and 8000 according to your deployment. Back up the
-PostgreSQL volume regularly; workflow definitions, execution history, and encrypted credentials are stored there.
-
-## Demo workflow
-
-The complete graph is in [04-order-triage-demo.json](contracts/examples/04-order-triage-demo.json). It is
-self-contained and needs no external services. In the editor, create these connected steps:
+A self-contained example workflow is available in [contracts/examples/04-order-triage-demo.json](contracts/examples/04-order-triage-demo.json) (import it directly with the **Import** button in the editor):
 
 1. **Manual Trigger** with sample data `{"order":{"id":"ORD-1042","customer":"Ava","total":1250}}`.
-2. **Data Processing** (`set`) with fields `order_id: {{ item.order.id }}`, `customer: {{ item.order.customer }}`,
-   and `total: {{ item.order.total }}`.
+2. **Data Processing** (`set`) with fields `order_id: {{ item.order.id }}`, `customer: {{ item.order.customer }}`, and `total: {{ item.order.total }}`.
 3. **Condition** with left `{{ item.total }}`, operator `gt`, and right `1000`.
-4. Connect the condition’s **true** output to a Data Processing node that sets `priority: review`; connect
-   **false** to one that sets `priority: standard`.
+4. **true** branch sets `priority: review`; **false** branch sets `priority: standard`.
 
-Run it and inspect the execution. The sample order appears in the `review` branch, and the `standard` node is
-skipped. See the [architecture overview](docs/architecture.md) for service boundaries and data flow.
+See [docs/00-contracts.md](docs/00-contracts.md), [docs/api-contract.md](docs/api-contract.md), [docs/architecture.md](docs/architecture.md), and [docs/decision-log.md](docs/decision-log.md) for full technical specifications.
