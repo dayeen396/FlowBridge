@@ -1,0 +1,478 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { addEdge, useEdgesState, useNodesState } from "@xyflow/react";
+import { apiRequest, getErrorMessage } from "../api";
+import {
+  createDefinition,
+  createId,
+  defaultParams,
+  toDefinition,
+  toFlowEdges,
+  toFlowNodes,
+} from "./workflowHelpers";
+
+export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved }) {
+  const [catalog, setCatalog] = useState([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [name, setName] = useState("Untitled workflow");
+  const [description, setDescription] = useState("");
+  const [record, setRecord] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const [jsonValidity, setJsonValidity] = useState({});
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [credentials, setCredentials] = useState([]);
+  const [credentialDialog, setCredentialDialog] = useState(false);
+  const [credentialForm, setCredentialForm] = useState({ name: "", host: "", port: "587", username: "", password: "", from_address: "", starttls: true });
+  const [credentialSaving, setCredentialSaving] = useState(false);
+  const [mcpServers, setMcpServers] = useState([]);
+  const [mcpDialog, setMcpDialog] = useState(false);
+  const [mcpSaving, setMcpSaving] = useState(false);
+  const [mcpForm, setMcpForm] = useState({ name: "", url: "", transport: "streamable_http", bearer_token: "" });
+  const [historyDialog, setHistoryDialog] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyItems, setHistoryItems] = useState([]);
+  const importInputRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      try {
+        const [nodeCatalog, saved, credentialResponse, mcpResponse] = await Promise.all([
+          apiRequest("/node-types"),
+          workflowId === "new" ? Promise.resolve(null) : apiRequest(`/workflows/${workflowId}`),
+          apiRequest("/credentials"),
+          apiRequest("/mcp-servers"),
+        ]);
+        if (!active) return;
+        setCatalog(nodeCatalog);
+        setCredentials(credentialResponse.items ?? []);
+        setMcpServers(mcpResponse.items ?? []);
+        if (saved) {
+          setRecord(saved);
+          setName(saved.name);
+          setDescription(saved.description ?? "");
+          setNodes(toFlowNodes(saved.definition, nodeCatalog));
+          setEdges(toFlowEdges(saved.definition));
+        } else {
+          const definition = createDefinition(nodeCatalog);
+          setRecord(null);
+          setName(definition.name);
+          setDescription(definition.description);
+          setNodes(toFlowNodes(definition, nodeCatalog));
+          setEdges([]);
+        }
+        setDirty(false);
+        setSelectedId(null);
+      } catch (error) {
+        if (active) setNotice({ kind: "error", text: getErrorMessage(error) });
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [workflowId, setEdges, setNodes]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timeout = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const onBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
+  const invalidFields = Object.keys(jsonValidity).filter((key) => jsonValidity[key]);
+  const groups = useMemo(() => {
+    const order = ["trigger", "logic", "action", "integration"];
+    return order.map((category) => ({
+      category,
+      entries: catalog.filter((entry) => entry.category === category),
+    })).filter((group) => group.entries.length);
+  }, [catalog]);
+
+  const markNodeChanges = useCallback((changes) => {
+    const changeList = changes.toArray();
+    onNodesChange(changes);
+    if (changeList.some((change) => ["position", "add", "remove", "replace"].includes(change.type))) {
+      setDirty(true);
+    }
+  }, [onNodesChange]);
+
+  const markEdgeChanges = useCallback((changes) => {
+    const changeList = changes.toArray();
+    onEdgesChange(changes);
+    if (changeList.some((change) => ["add", "remove", "replace"].includes(change.type))) {
+      setDirty(true);
+    }
+  }, [onEdgesChange]);
+
+  const onConnect = useCallback((connection) => {
+    setEdges((current) => addEdge({
+      ...connection,
+      id: createId("edge"),
+      sourceHandle: connection.sourceHandle ?? "main",
+      targetHandle: "main",
+      type: "smoothstep",
+      animated: true,
+    }, current));
+    setDirty(true);
+  }, [setEdges]);
+
+  function addNode(spec) {
+    const index = nodes.length;
+    const rightmost = nodes.reduce((x, node) => Math.max(x, node.position.x), 0);
+    const rowY = nodes[0]?.position.y ?? 200;
+    const newNode = {
+      id: createId(spec.type),
+      type: "workflowNode",
+      position: { x: rightmost + 360, y: rowY + Math.floor((index - 1) / 4) * 160 },
+      data: {
+        nodeType: spec.type,
+        name: spec.label,
+        params: defaultParams(spec),
+        retry: { max_attempts: 1, backoff_seconds: 2, backoff_multiplier: 2 },
+        timeoutSeconds: 30,
+        onError: "stop",
+        category: spec.category,
+        spec,
+      },
+    };
+    setNodes((current) => [...current, newNode]);
+    setSelectedId(newNode.id);
+    setDirty(true);
+    setLibraryOpen(false);
+  }
+
+  function updateSelected(patch) {
+    if (!selectedId) return;
+    setNodes((current) => current.map((node) => (
+      node.id === selectedId ? { ...node, data: { ...node.data, ...patch, validationError: "" } } : node
+    )));
+    setDirty(true);
+  }
+
+  function deleteSelected() {
+    if (!selectedId) return;
+    setNodes((current) => current.filter((node) => node.id !== selectedId));
+    setEdges((current) => current.filter((edge) => edge.source !== selectedId && edge.target !== selectedId));
+    setSelectedId(null);
+    setJsonValidity({});
+    setDirty(true);
+  }
+
+  const setFieldValidity = useCallback((fieldKey, invalid) => {
+    setJsonValidity((current) => ({ ...current, [fieldKey]: invalid }));
+  }, []);
+
+  function applyValidationErrors(error) {
+    const byNode = new Map();
+    for (const issue of error?.issues ?? []) {
+      if (issue.node_id && !byNode.has(issue.node_id)) {
+        byNode.set(issue.node_id, issue.message ?? issue.msg ?? issue.code);
+      }
+    }
+    setNodes((current) => current.map((node) => ({
+      ...node,
+      data: { ...node.data, validationError: byNode.get(node.id) ?? "" },
+    })));
+    const firstOffending = [...byNode.keys()][0];
+    if (firstOffending) setSelectedId(firstOffending);
+  }
+
+  async function persistWorkflow() {
+    if (invalidFields.length) throw new Error("Fix invalid JSON fields before saving.");
+    if (record && !dirty) return record;
+    const definition = toDefinition(name, description, nodes, edges);
+    setSaving(true);
+    try {
+      const saved = record
+        ? await apiRequest(`/workflows/${record.id}`, {
+            method: "PUT",
+            body: { ...definition, version: record.version },
+          })
+        : await apiRequest("/workflows", { method: "POST", body: definition });
+      setRecord(saved);
+      setName(saved.name);
+      setDescription(saved.description ?? "");
+      setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, validationError: "" } })));
+      setDirty(false);
+      setNotice({ kind: "success", text: "Workflow saved" });
+      return saved;
+    } catch (error) {
+      applyValidationErrors(error);
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+      throw error;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveWorkflow() {
+    try {
+      const saved = await persistWorkflow();
+      if (workflowId === "new") onWorkflowSaved(saved.id);
+    } catch {
+      // Validation or API error is already displayed via notice.
+    }
+  }
+
+  async function runWorkflow() {
+    setRunning(true);
+    try {
+      const saved = await persistWorkflow();
+      const queued = await apiRequest(`/workflows/${saved.id}/run`, { method: "POST" });
+      onOpenRun(queued.execution_id, saved.id);
+    } catch (error) {
+      applyValidationErrors(error);
+      if (error.message !== notice?.text) setNotice({ kind: "error", text: getErrorMessage(error) });
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  function handleBack() {
+    if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    onBack();
+  }
+
+  async function openHistory() {
+    if (!record) return;
+    setHistoryDialog(true);
+    setHistoryLoading(true);
+    try {
+      const response = await apiRequest(`/workflows/${record.id}/executions?limit=25`);
+      setHistoryItems(response.items ?? []);
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function saveCredential(event) {
+    event.preventDefault();
+    setCredentialSaving(true);
+    try {
+      const created = await apiRequest("/credentials", {
+        method: "POST",
+        body: {
+          name: credentialForm.name,
+          type: "smtp",
+          data: {
+            host: credentialForm.host,
+            port: Number(credentialForm.port),
+            username: credentialForm.username,
+            password: credentialForm.password,
+            from_address: credentialForm.from_address || undefined,
+            starttls: credentialForm.starttls,
+          },
+        },
+      });
+      setCredentials((items) => [...items, created].sort((a, b) => a.name.localeCompare(b.name)));
+      updateSelected({ params: { ...selectedNode.data.params, credential_id: created.id } });
+      setCredentialDialog(false);
+      setCredentialForm({ name: "", host: "", port: "587", username: "", password: "", from_address: "", starttls: true });
+      setNotice({ kind: "success", text: "SMTP credential saved securely" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    } finally {
+      setCredentialSaving(false);
+    }
+  }
+
+  async function createMcpServer(event) {
+    event.preventDefault();
+    setMcpSaving(true);
+    let createdCredentialId = null;
+    try {
+      let credentialId = null;
+      if (mcpForm.bearer_token) {
+        const authCredential = await apiRequest("/credentials", {
+          method: "POST",
+          body: {
+            name: `${mcpForm.name.trim()} auth`,
+            type: "mcp_auth",
+            data: { bearer_token: mcpForm.bearer_token },
+          },
+        });
+        credentialId = authCredential.id;
+        createdCredentialId = authCredential.id;
+        setCredentials((items) => [...items, authCredential]);
+      }
+      const created = await apiRequest("/mcp-servers", {
+        method: "POST",
+        body: { name: mcpForm.name, url: mcpForm.url, transport: mcpForm.transport, credential_id: credentialId },
+      });
+      setMcpServers((items) => [...items, created].sort((a, b) => a.name.localeCompare(b.name)));
+      setMcpForm({ name: "", url: "", transport: "streamable_http", bearer_token: "" });
+      setNotice({ kind: "success", text: `Connected to MCP server; cached ${created.tools_cache.length} tools` });
+    } catch (error) {
+      if (createdCredentialId) {
+        try { await apiRequest(`/credentials/${createdCredentialId}`, { method: "DELETE" }); } catch { /* cleanup best effort */ }
+        setCredentials((items) => items.filter((credential) => credential.id !== createdCredentialId));
+      }
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    } finally {
+      setMcpSaving(false);
+    }
+  }
+
+  async function refreshMcpServer(serverId) {
+    try {
+      const refreshed = await apiRequest(`/mcp-servers/${serverId}/refresh`, { method: "POST" });
+      setMcpServers((items) => items.map((item) => (item.id === serverId ? refreshed : item)));
+      setNotice({ kind: "success", text: `Refreshed ${refreshed.tools_cache.length} MCP tools` });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  async function deleteMcpServer(serverId) {
+    try {
+      await apiRequest(`/mcp-servers/${serverId}`, { method: "DELETE" });
+      setMcpServers((items) => items.filter((item) => item.id !== serverId));
+      setNotice({ kind: "success", text: "MCP server removed" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  async function rotateWebhookToken() {
+    if (!record) return;
+    try {
+      const updated = await apiRequest(`/workflows/${record.id}/webhook-token/rotate`, { method: "POST" });
+      setRecord((current) => ({ ...current, webhook_url: updated.webhook_url, webhook_token: updated.webhook_token }));
+      setNotice({ kind: "success", text: "Webhook token rotated" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  async function toggleWorkflowActive() {
+    if (!record) return;
+    try {
+      const updated = await apiRequest(`/workflows/${record.id}/active`, {
+        method: "PATCH",
+        body: { is_active: !record.is_active },
+      });
+      setRecord((current) => ({ ...current, is_active: updated.is_active }));
+      setNotice({ kind: "success", text: updated.is_active ? "Webhook activated" : "Webhook paused" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  async function exportWorkflow() {
+    if (!record?.id) return;
+    try {
+      const exported = await apiRequest(`/workflows/${record.id}/export`);
+      const slug = (record.name || "workflow").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "workflow";
+      const blob = new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slug}.flowbridge.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice({ kind: "success", text: "Workflow exported" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  async function handleImportFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    let payload;
+    try {
+      const text = await file.text();
+      payload = JSON.parse(text);
+    } catch {
+      setNotice({ kind: "error", text: "Selected file is not valid JSON." });
+      return;
+    }
+    try {
+      const imported = await apiRequest("/workflows/import", { method: "POST", body: payload });
+      setNotice({ kind: "success", text: "Workflow imported" });
+      onWorkflowSaved(imported.id);
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  return {
+    loading,
+    name,
+    setName: (value) => { setName(value); setDirty(true); },
+    description,
+    setDescription: (value) => { setDescription(value); setDirty(true); },
+    record,
+    dirty,
+    saving,
+    running,
+    notice,
+    setNotice,
+    groups,
+    nodes,
+    edges,
+    selectedNode,
+    setSelectedId,
+    invalidFields,
+    setFieldValidity,
+    libraryOpen,
+    setLibraryOpen,
+    credentials,
+    credentialDialog,
+    setCredentialDialog,
+    credentialForm,
+    setCredentialForm,
+    credentialSaving,
+    mcpServers,
+    mcpDialog,
+    setMcpDialog,
+    mcpSaving,
+    mcpForm,
+    setMcpForm,
+    historyDialog,
+    setHistoryDialog,
+    historyLoading,
+    historyItems,
+    importInputRef,
+    markNodeChanges,
+    markEdgeChanges,
+    onConnect,
+    addNode,
+    updateSelected,
+    deleteSelected,
+    saveWorkflow,
+    runWorkflow,
+    handleBack,
+    openHistory,
+    saveCredential,
+    createMcpServer,
+    refreshMcpServer,
+    deleteMcpServer,
+    rotateWebhookToken,
+    toggleWorkflowActive,
+    exportWorkflow,
+    handleImportFile,
+  };
+}
