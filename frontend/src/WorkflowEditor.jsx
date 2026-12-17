@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addEdge,
   Background,
@@ -16,6 +16,7 @@ import {
   Check,
   CircleHelp,
   Clock3,
+  Download,
   GitBranch,
   Globe2,
   LoaderCircle,
@@ -26,6 +27,7 @@ import {
   Radio,
   Save,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
@@ -474,6 +476,7 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
   const [historyDialog, setHistoryDialog] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
+  const importInputRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -798,6 +801,47 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
     }
   }
 
+  async function exportWorkflow() {
+    if (!record?.id) return;
+    try {
+      const exported = await apiRequest(`/workflows/${record.id}/export`);
+      const slug = (record.name || "workflow").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "workflow";
+      const blob = new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slug}.flowbridge.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice({ kind: "success", text: "Workflow exported" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
+  async function handleImportFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    let payload;
+    try {
+      const text = await file.text();
+      payload = JSON.parse(text);
+    } catch {
+      setNotice({ kind: "error", text: "Selected file is not valid JSON." });
+      return;
+    }
+    try {
+      const imported = await apiRequest("/workflows/import", { method: "POST", body: payload });
+      setNotice({ kind: "success", text: "Workflow imported" });
+      onWorkflowSaved(imported.id);
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    }
+  }
+
   if (loading) {
     return <div className="center-state"><LoaderCircle className="spin" size={22} /> Loading workflow…</div>;
   }
@@ -825,6 +869,20 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
           {record?.id && (
             <button className="button secondary save-button" onClick={openHistory}><Clock3 size={16} /><span>History</span></button>
           )}
+          {record?.id && (
+            <button type="button" className="button secondary save-button" onClick={exportWorkflow}><Download size={16} /><span>Export</span></button>
+          )}
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Import workflow JSON"
+            style={{ display: "none" }}
+            onChange={handleImportFile}
+          />
+          <button type="button" className="button secondary save-button" onClick={() => importInputRef.current?.click()}>
+            <Upload size={16} /><span>Import</span>
+          </button>
           <button className="button secondary save-button" onClick={() => setMcpDialog(true)}><PlugZap size={16} /><span>MCP servers</span></button>
           <button className="button secondary save-button" onClick={saveWorkflow} disabled={saving || invalidFields.length > 0}>
             {saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}

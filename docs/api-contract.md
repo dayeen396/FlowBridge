@@ -21,6 +21,8 @@ Errors always look like `{ "error": { "code": "...", "message": "...", "issues":
 | GET | `/workflows` | List own workflows | Pagination: `limit`, `cursor`. |
 | POST | `/workflows` | Create | Body: workflow definition. `422` with `issues` if invalid. |
 | GET | `/workflows/{id}` | Read | Returns definition, `version`, `webhook_url`. |
+| GET | `/workflows/{id}/export` | Export | Returns portable workflow JSON (`workflow.schema.json`) with credential and MCP server UUIDs stripped to `credential_name` / `server_name`. |
+| POST | `/workflows/import` | Import | Validates workflow JSON against `workflow.schema.json`, resolves matching owned credential/MCP names, and creates the workflow (`201`). |
 | PUT | `/workflows/{id}` | Save | Body needs `version`; stale version gives `409`. |
 | PATCH | `/workflows/{id}/active` | Toggle active state | Body `{ "is_active": true \| false }`. Paused workflows return `404` on `/hooks/{token}`. |
 | DELETE | `/workflows/{id}` | Delete | |

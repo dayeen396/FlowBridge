@@ -25,6 +25,7 @@ VALID_WORKFLOW = {
     ("method", "path", "body"),
     [
         ("GET", f"/api/workflows/{TARGET_ID}", None),
+        ("GET", f"/api/workflows/{TARGET_ID}/export", None),
         ("PUT", f"/api/workflows/{TARGET_ID}", VALID_WORKFLOW),
         ("DELETE", f"/api/workflows/{TARGET_ID}", None),
         ("PATCH", f"/api/workflows/{TARGET_ID}/active", {"is_active": False}),

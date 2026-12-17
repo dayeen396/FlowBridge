@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
@@ -14,6 +17,7 @@ import httpx
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -563,6 +567,249 @@ def create_workflow(
         logger.exception("Could not create workflow")
         raise HTTPException(status_code=503, detail="could not save workflow") from None
     return _public_workflow(record, include_definition=True)
+
+
+@lru_cache(maxsize=1)
+def _workflow_schema_validator() -> Draft202012Validator:
+    schema_path = Path(__file__).resolve().parents[2] / "contracts" / "workflow.schema.json"
+    if schema_path.exists():
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    else:
+        schema = Workflow.model_json_schema()
+    return Draft202012Validator(schema)
+
+
+def _strip_workflow_references_for_export(
+    definition: dict[str, Any], db: Session, user_id: UUID
+) -> dict[str, Any]:
+    exported = copy.deepcopy(definition)
+    nodes = exported.get("nodes", [])
+    cred_uuids = {
+        parsed
+        for node in nodes
+        if isinstance(node, dict) and node.get("type") == NodeType.SEND_EMAIL.value
+        for params in [node.get("params") or {}]
+        if not _is_expression(params.get("credential_id"))
+        for parsed in [_parse_uuid(params.get("credential_id"))]
+        if parsed is not None
+    }
+    server_uuids = {
+        parsed
+        for node in nodes
+        if isinstance(node, dict) and node.get("type") == NodeType.MCP_TOOL.value
+        for params in [node.get("params") or {}]
+        if not _is_expression(params.get("server_id"))
+        for parsed in [_parse_uuid(params.get("server_id"))]
+        if parsed is not None
+    }
+
+    cred_names: dict[UUID, str] = {}
+    if cred_uuids:
+        for record in db.scalars(
+            select(CredentialRecord).where(
+                CredentialRecord.id.in_(cred_uuids),
+                CredentialRecord.user_id == user_id,
+            )
+        ).all():
+            cred_names[record.id] = record.name
+
+    server_names: dict[UUID, str] = {}
+    if server_uuids:
+        for record in db.scalars(
+            select(MCPServerRecord).where(
+                MCPServerRecord.id.in_(server_uuids),
+                MCPServerRecord.user_id == user_id,
+            )
+        ).all():
+            server_names[record.id] = record.name
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        params = node.get("params")
+        if not isinstance(params, dict):
+            continue
+        if node.get("type") == NodeType.SEND_EMAIL.value:
+            raw_cred = params.get("credential_id")
+            if raw_cred is not None and not _is_expression(raw_cred):
+                parsed = _parse_uuid(raw_cred)
+                params.pop("credential_id", None)
+                params["credential_name"] = cred_names.get(parsed, "") if parsed else ""
+        elif node.get("type") == NodeType.MCP_TOOL.value:
+            raw_server = params.get("server_id")
+            if raw_server is not None and not _is_expression(raw_server):
+                parsed = _parse_uuid(raw_server)
+                params.pop("server_id", None)
+                params["server_name"] = server_names.get(parsed, "") if parsed else ""
+
+    return exported
+
+
+def _resolve_imported_workflow_references(
+    definition: dict[str, Any], db: Session, user_id: UUID
+) -> dict[str, Any]:
+    resolved = copy.deepcopy(definition)
+    nodes = resolved.get("nodes", [])
+
+    cred_name_set = {
+        params["credential_name"].strip()
+        for node in nodes
+        if isinstance(node, dict) and node.get("type") == NodeType.SEND_EMAIL.value
+        for params in [node.get("params") or {}]
+        if isinstance(params.get("credential_name"), str) and params["credential_name"].strip()
+    }
+    server_name_set = {
+        params["server_name"].strip()
+        for node in nodes
+        if isinstance(node, dict) and node.get("type") == NodeType.MCP_TOOL.value
+        for params in [node.get("params") or {}]
+        if isinstance(params.get("server_name"), str) and params["server_name"].strip()
+    }
+    raw_cred_uuids = {
+        parsed
+        for node in nodes
+        if isinstance(node, dict) and node.get("type") == NodeType.SEND_EMAIL.value
+        for params in [node.get("params") or {}]
+        if not _is_expression(params.get("credential_id"))
+        for parsed in [_parse_uuid(params.get("credential_id"))]
+        if parsed is not None
+    }
+    raw_server_uuids = {
+        parsed
+        for node in nodes
+        if isinstance(node, dict) and node.get("type") == NodeType.MCP_TOOL.value
+        for params in [node.get("params") or {}]
+        if not _is_expression(params.get("server_id"))
+        for parsed in [_parse_uuid(params.get("server_id"))]
+        if parsed is not None
+    }
+
+    owned_creds_by_name: dict[str, UUID] = {}
+    if cred_name_set:
+        for record in db.scalars(
+            select(CredentialRecord).where(
+                CredentialRecord.user_id == user_id,
+                CredentialRecord.type == "smtp",
+                CredentialRecord.name.in_(cred_name_set),
+            )
+        ).all():
+            owned_creds_by_name[record.name] = record.id
+
+    owned_servers_by_name: dict[str, UUID] = {}
+    if server_name_set:
+        for record in db.scalars(
+            select(MCPServerRecord).where(
+                MCPServerRecord.user_id == user_id,
+                MCPServerRecord.name.in_(server_name_set),
+            )
+        ).all():
+            owned_servers_by_name[record.name] = record.id
+
+    owned_cred_ids: set[UUID] = set()
+    if raw_cred_uuids:
+        owned_cred_ids = set(
+            db.scalars(
+                select(CredentialRecord.id).where(
+                    CredentialRecord.user_id == user_id,
+                    CredentialRecord.type == "smtp",
+                    CredentialRecord.id.in_(raw_cred_uuids),
+                )
+            ).all()
+        )
+
+    owned_server_ids: set[UUID] = set()
+    if raw_server_uuids:
+        owned_server_ids = set(
+            db.scalars(
+                select(MCPServerRecord.id).where(
+                    MCPServerRecord.user_id == user_id,
+                    MCPServerRecord.id.in_(raw_server_uuids),
+                )
+            ).all()
+        )
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        params = node.get("params")
+        if not isinstance(params, dict):
+            continue
+        if node.get("type") == NodeType.SEND_EMAIL.value:
+            if "credential_name" in params:
+                name = params.pop("credential_name")
+                matched = owned_creds_by_name.get(name.strip()) if isinstance(name, str) else None
+                params["credential_id"] = str(matched) if matched else ""
+            elif "credential_id" in params and not _is_expression(params["credential_id"]):
+                parsed = _parse_uuid(params["credential_id"])
+                if parsed is None or parsed not in owned_cred_ids:
+                    params["credential_id"] = ""
+        elif node.get("type") == NodeType.MCP_TOOL.value:
+            if "server_name" in params:
+                name = params.pop("server_name")
+                matched = owned_servers_by_name.get(name.strip()) if isinstance(name, str) else None
+                params["server_id"] = str(matched) if matched else ""
+            elif "server_id" in params and not _is_expression(params["server_id"]):
+                parsed = _parse_uuid(params["server_id"])
+                if parsed is None or parsed not in owned_server_ids:
+                    params["server_id"] = ""
+
+    return resolved
+
+
+@api.post("/workflows/import", status_code=201, tags=["workflows"])
+def import_workflow(
+    definition: dict[str, Any],
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    validator = _workflow_schema_validator()
+    schema_errors = sorted(validator.iter_errors(definition), key=lambda err: list(err.absolute_path))
+    if schema_errors:
+        issues = [
+            ValidationIssue(
+                "SCHEMA_ERROR",
+                f"{'.'.join(str(part) for part in err.absolute_path) or 'workflow'}: {err.message}",
+            )
+            for err in schema_errors
+        ]
+        raise WorkflowValidationError(issues)
+
+    resolved_definition = _resolve_imported_workflow_references(definition, db, user.id)
+    workflow = parse_workflow(resolved_definition)
+    record = WorkflowRecord(
+        user_id=user.id,
+        name=workflow.name,
+        description=workflow.description,
+        definition=workflow.model_dump(mode="json"),
+        schema_version=workflow.schema_version,
+        webhook_token=secrets.token_urlsafe(32),
+    )
+    db.add(record)
+    try:
+        db.commit()
+        db.refresh(record)
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Could not import workflow")
+        raise HTTPException(status_code=503, detail="could not save workflow") from None
+    return _public_workflow(record, include_definition=True)
+
+
+@api.get("/workflows/{workflow_id}/export", tags=["workflows"])
+def export_workflow(
+    workflow_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    record = db.scalar(
+        select(WorkflowRecord).where(
+            WorkflowRecord.id == workflow_id,
+            WorkflowRecord.user_id == user.id,
+        )
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="workflow not found")
+    return _strip_workflow_references_for_export(record.definition, db, user.id)
 
 
 @api.get("/workflows/{workflow_id}", tags=["workflows"])
