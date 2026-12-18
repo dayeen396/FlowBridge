@@ -4,6 +4,7 @@ import { CommandPalette } from "./editor/CommandPalette";
 import EditorCanvas from "./editor/EditorCanvas";
 import { CredentialDialog, HistoryDialog } from "./editor/EditorDialogs";
 import EditorToolbar from "./editor/EditorToolbar";
+import { LiveRunDrawer } from "./editor/LiveRunDrawer";
 import McpServersDialog from "./editor/McpServersDialog";
 import NodeInspector from "./editor/NodeInspector";
 import { ShortcutsDialog } from "./editor/ShortcutsDialog";
@@ -128,6 +129,7 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
             node={editor.selectedNode}
             nodes={editor.nodes}
             edges={editor.edges}
+            lastNodeRun={editor.selectedNodeLastRun}
             onUpdate={(patch) => (patch === null ? editor.setSelectedId(null) : editor.updateSelected(patch))}
             onDelete={editor.deleteSelected}
             invalidFields={editor.invalidFields}
@@ -143,6 +145,17 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
           />
         )}
       </div>
+
+      <LiveRunDrawer
+        liveRun={editor.liveRun}
+        collapsed={editor.liveRunCollapsed}
+        cancelling={editor.liveCancelling}
+        onToggleCollapse={() => editor.setLiveRunCollapsed((v) => !v)}
+        onCancel={editor.cancelLiveRun}
+        onOpenFullRun={editor.openLiveRunPage}
+        onSelectNode={editor.setSelectedId}
+        onClose={editor.closeLiveRun}
+      />
 
       <CredentialDialog
         open={editor.credentialDialog}

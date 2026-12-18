@@ -48,6 +48,9 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
   const [historyDialog, setHistoryDialog] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
+  const [liveRun, setLiveRun] = useState(null);
+  const [liveRunCollapsed, setLiveRunCollapsed] = useState(false);
+  const [liveCancelling, setLiveCancelling] = useState(false);
   const importInputRef = useRef(null);
   const pastRef = useRef([]);
   const futureRef = useRef([]);
@@ -141,6 +144,46 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  const liveExecutionId = liveRun?.executionId ?? null;
+
+  useEffect(() => {
+    if (!liveExecutionId) return undefined;
+    let active = true;
+    let timer;
+    const terminal = new Set(["success", "failed", "cancelled"]);
+
+    async function pollLive() {
+      try {
+        const current = await apiRequest(`/executions/${liveExecutionId}`);
+        if (!active) return;
+        setLiveRun((prev) =>
+          prev && prev.executionId === liveExecutionId
+            ? { ...prev, execution: current }
+            : prev,
+        );
+        if (!terminal.has(current.status)) {
+          timer = window.setTimeout(pollLive, 2000);
+        }
+      } catch {
+        if (active) timer = window.setTimeout(pollLive, 2500);
+      }
+    }
+
+    pollLive();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [liveExecutionId]);
+
+  const liveNodeRunsMap = useMemo(() => {
+    const map = new Map();
+    for (const nr of liveRun?.execution?.node_runs ?? []) {
+      map.set(nr.node_id, nr);
+    }
+    return map;
+  }, [liveRun?.execution?.node_runs]);
+
   const mcpServerNames = useMemo(() => {
     const map = new Map();
     for (const server of mcpServers) {
@@ -149,18 +192,60 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     return map;
   }, [mcpServers]);
 
+  const liveIsPolling = Boolean(
+    liveRun?.execution && !["success", "failed", "cancelled"].includes(liveRun.execution.status),
+  );
+
   const decoratedNodes = useMemo(
     () =>
       nodes.map((node) => {
-        if (node.data?.nodeType !== "mcp_tool") return node;
-        const serverName = mcpServerNames.get(node.data?.params?.server_id) ?? "";
-        if (node.data.mcpServerName === serverName) return node;
-        return { ...node, data: { ...node.data, mcpServerName: serverName } };
+        const serverName =
+          node.data?.nodeType === "mcp_tool"
+            ? mcpServerNames.get(node.data?.params?.server_id) ?? ""
+            : undefined;
+        const nr = liveNodeRunsMap.get(node.id);
+        const runStatus = nr?.status ?? (liveIsPolling && node.data?.category === "trigger" ? "running" : undefined);
+        if (node.data.mcpServerName === serverName && node.data.runStatus === runStatus) {
+          return node;
+        }
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            ...(serverName !== undefined ? { mcpServerName: serverName } : {}),
+            runStatus,
+          },
+        };
       }),
-    [nodes, mcpServerNames],
+    [nodes, mcpServerNames, liveNodeRunsMap, liveIsPolling],
+  );
+
+  const decoratedEdges = useMemo(
+    () =>
+      edges.map((edge) => {
+        if (!liveRun?.execution) {
+          return edge.data?.runState ? { ...edge, data: { ...edge.data, runState: undefined } } : edge;
+        }
+        const srcStatus = liveNodeRunsMap.get(edge.source)?.status;
+        const tgtStatus = liveNodeRunsMap.get(edge.target)?.status;
+        let runState;
+        if (liveIsPolling && (srcStatus === "running" || srcStatus === "success") && !tgtStatus) {
+          runState = "running";
+        } else if (tgtStatus === "running") {
+          runState = "running";
+        } else if (tgtStatus === "failed") {
+          runState = "failed";
+        } else if (srcStatus === "success" && tgtStatus === "success") {
+          runState = "success";
+        }
+        if (edge.data?.runState === runState) return edge;
+        return { ...edge, data: { ...edge.data, runState } };
+      }),
+    [edges, liveRun?.execution, liveNodeRunsMap, liveIsPolling],
   );
 
   const selectedNode = decoratedNodes.find((node) => node.id === selectedId) ?? null;
+  const selectedNodeLastRun = selectedNode ? liveNodeRunsMap.get(selectedNode.id) ?? null : null;
   const invalidFields = Object.keys(jsonValidity).filter((key) => jsonValidity[key]);
   const groups = useMemo(() => {
     const order = ["trigger", "logic", "action", "integration"];
@@ -370,13 +455,42 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     try {
       const saved = await persistWorkflow();
       const queued = await apiRequest(`/workflows/${saved.id}/run`, { method: "POST" });
-      onOpenRun(queued.execution_id, saved.id);
+      setLiveRunCollapsed(false);
+      setLiveRun({
+        executionId: queued.execution_id,
+        workflowId: saved.id,
+        execution: { id: queued.execution_id, workflow_id: saved.id, status: "queued", node_runs: [] },
+      });
+      setNotice({ kind: "info", text: "Execution started on canvas" });
     } catch (error) {
       applyValidationErrors(error);
       if (error.message !== lastNoticeRef.current) setNotice({ kind: "error", text: getErrorMessage(error) });
     } finally {
       setRunning(false);
     }
+  }
+
+  async function cancelLiveRun() {
+    if (!liveRun?.executionId) return;
+    setLiveCancelling(true);
+    try {
+      const updated = await apiRequest(`/executions/${liveRun.executionId}/cancel`, { method: "POST" });
+      setLiveRun((prev) => (prev ? { ...prev, execution: { ...prev.execution, ...updated } } : prev));
+      setNotice({ kind: "info", text: "Execution cancelled" });
+    } catch (error) {
+      setNotice({ kind: "error", text: getErrorMessage(error) });
+    } finally {
+      setLiveCancelling(false);
+    }
+  }
+
+  function openLiveRunPage() {
+    if (!liveRun) return;
+    onOpenRun(liveRun.executionId, liveRun.workflowId);
+  }
+
+  function closeLiveRun() {
+    setLiveRun(null);
   }
 
   function handleBack() {
@@ -576,8 +690,16 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     confirmLeave,
     groups,
     nodes: decoratedNodes,
-    edges,
+    edges: decoratedEdges,
     selectedNode,
+    selectedNodeLastRun,
+    liveRun,
+    liveRunCollapsed,
+    setLiveRunCollapsed,
+    liveCancelling,
+    cancelLiveRun,
+    openLiveRunPage,
+    closeLiveRun,
     setSelectedId,
     invalidFields,
     setFieldValidity,
