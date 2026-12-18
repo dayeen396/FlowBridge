@@ -30,6 +30,7 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         onBack={editor.handleBack}
         onNameChange={editor.setName}
         onDescriptionChange={editor.setDescription}
+        onToggleActive={editor.toggleWorkflowActive}
         onOpenHistory={editor.openHistory}
         onExport={editor.exportWorkflow}
         onImportFile={editor.handleImportFile}
