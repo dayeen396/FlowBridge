@@ -161,14 +161,23 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     setDirty(true);
   }, [setEdges]);
 
-  function addNode(spec) {
+  function addNode(spec, explicitPosition = null) {
     const index = nodes.length;
     const rightmost = nodes.reduce((x, node) => Math.max(x, node.position.x), 0);
     const rowY = nodes[0]?.position.y ?? 200;
+    const rawPos = explicitPosition ?? {
+      x: rightmost + 320,
+      y: rowY + Math.floor(Math.max(0, index - 1) / 4) * 160,
+    };
+    const snappedPos = {
+      x: Math.round(rawPos.x / 16) * 16,
+      y: Math.round(rawPos.y / 16) * 16,
+    };
+    const newId = createId(spec.type);
     const newNode = {
-      id: createId(spec.type),
+      id: newId,
       type: "workflowNode",
-      position: { x: rightmost + 360, y: rowY + Math.floor((index - 1) / 4) * 160 },
+      position: snappedPos,
       data: {
         nodeType: spec.type,
         name: spec.label,
@@ -178,12 +187,18 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
         onError: "stop",
         category: spec.category,
         spec,
+        justDropped: true,
       },
     };
     setNodes((current) => [...current, newNode]);
-    setSelectedId(newNode.id);
+    setSelectedId(newId);
     setDirty(true);
     setLibraryOpen(false);
+    window.setTimeout(() => {
+      setNodes((current) =>
+        current.map((n) => (n.id === newId ? { ...n, data: { ...n.data, justDropped: false } } : n)),
+      );
+    }, 360);
   }
 
   function updateSelected(patch) {

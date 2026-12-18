@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -8,12 +8,12 @@ import {
   useReactFlow,
   useViewport,
 } from "@xyflow/react";
-import { CircleHelp, Lock, Maximize2, Minus, Plus, Unlock, X } from "lucide-react";
+import { Lock, Maximize2, Minus, Plus, Unlock } from "lucide-react";
 import { useTheme } from "../theme/ThemeProvider";
 import { IconButton, Tooltip } from "../ui";
 import WorkflowNode from "../WorkflowNode";
+import { NodeLibrary } from "./NodeLibrary";
 import WorkflowEdge, { WorkflowConnectionLine } from "./WorkflowEdge";
-import { nodeIcons } from "./workflowHelpers";
 
 const nodeTypes = { workflowNode: WorkflowNode };
 const edgeTypes = { workflowEdge: WorkflowEdge };
@@ -88,24 +88,6 @@ function CanvasControls({ locked, onToggleLock }) {
   );
 }
 
-function LibraryGroups({ groups, onAddNode }) {
-  return groups.map((group) => (
-    <section className="library-group" key={group.category}>
-      <h3>{group.category}</h3>
-      {group.entries.map((spec) => {
-        const Icon = nodeIcons[spec.type] ?? CircleHelp;
-        return (
-          <button className="library-node" key={spec.type} onClick={() => onAddNode(spec)}>
-            <span className={`library-node-icon ${group.category}`}><Icon size={16} /></span>
-            <span className="library-node-label">{spec.label}<small>{spec.description}</small></span>
-            <Plus className="library-add" size={14} />
-          </button>
-        );
-      })}
-    </section>
-  ));
-}
-
 export default function EditorCanvas({
   groups,
   nodes,
@@ -124,6 +106,50 @@ export default function EditorCanvas({
 }) {
   const { resolvedTheme } = useTheme();
   const [canvasLocked, setCanvasLocked] = useState(false);
+  const [draggingSpec, setDraggingSpec] = useState(null);
+  const [dropGhost, setDropGhost] = useState(null);
+  const reactFlowInstanceRef = useRef(null);
+  const canvasWrapRef = useRef(null);
+
+  const specByType = useMemo(() => {
+    const map = new Map();
+    for (const group of groups) {
+      for (const entry of group.entries) {
+        map.set(entry.type, entry);
+      }
+    }
+    return map;
+  }, [groups]);
+
+  const handleDragOver = useCallback((event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    const rect = canvasWrapRef.current?.getBoundingClientRect();
+    if (rect) {
+      setDropGhost({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+    }
+  }, []);
+
+  const handleDragLeave = useCallback(() => {
+    setDropGhost(null);
+  }, []);
+
+  const handleDrop = useCallback(
+    (event) => {
+      event.preventDefault();
+      setDropGhost(null);
+      const nodeType = event.dataTransfer.getData("application/flowbridge-node");
+      const spec = specByType.get(nodeType) ?? draggingSpec;
+      setDraggingSpec(null);
+      if (!spec) return;
+      const instance = reactFlowInstanceRef.current;
+      const pos = instance?.screenToFlowPosition
+        ? instance.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+        : null;
+      onAddNode(spec, pos ? { x: pos.x - 120, y: pos.y - 36 } : null);
+    },
+    [draggingSpec, onAddNode, specByType],
+  );
 
   const isValidConnection = useCallback(
     (connection) => {
@@ -146,13 +172,16 @@ export default function EditorCanvas({
   return (
     <>
       <aside className="node-library">
-        <div className="library-heading">
-          <div><span className="panel-kicker">BUILD</span><h2>Node library</h2></div>
-          <button className="icon-button mobile-library-close" aria-label="Close node library" onClick={() => setLibraryOpen(false)}><X size={16} /></button>
-        </div>
-        <p className="library-copy">Add a step to your workflow, then connect it on the canvas.</p>
-        <LibraryGroups groups={groups} onAddNode={onAddNode} />
-        <div className="library-tip"><CircleHelp size={15} /><span>Connect the trigger to every step. Branches can use true / false handles.</span></div>
+        <NodeLibrary
+          groups={groups}
+          onAddNode={onAddNode}
+          onStartDrag={setDraggingSpec}
+          onEndDrag={() => {
+            setDraggingSpec(null);
+            setDropGhost(null);
+          }}
+          onCloseMobile={() => setLibraryOpen(false)}
+        />
       </aside>
 
       <main className="canvas-area">
@@ -178,10 +207,19 @@ export default function EditorCanvas({
             <button className="button secondary compact add-node-mobile" onClick={() => setLibraryOpen(true)}><Plus size={15} /> Add node</button>
           </div>
         </div>
-        <div className="canvas-inner">
+        <div
+          ref={canvasWrapRef}
+          className={`canvas-inner ${draggingSpec ? "is-drop-active" : ""}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
           <div className="canvas-vignette" aria-hidden="true" />
           <ReactFlow
             className={resolvedTheme}
+            onInit={(instance) => {
+              reactFlowInstanceRef.current = instance;
+            }}
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -227,6 +265,16 @@ export default function EditorCanvas({
               nodeColor={(node) => (node.data?.category === "trigger" ? "#14B8A6" : node.data?.category === "logic" ? "#F59E0B" : node.data?.category === "integration" ? "#7C5CFF" : "#F97316")}
             />
           </ReactFlow>
+          {dropGhost && draggingSpec && (
+            <div
+              className="canvas-drop-ghost"
+              style={{ left: dropGhost.x, top: dropGhost.y }}
+              aria-hidden="true"
+            >
+              <span>Drop to add</span>
+              <strong>{draggingSpec.label}</strong>
+            </div>
+          )}
           {nodes.length === 1 && edges.length === 0 && (
             <div className="canvas-hint"><span className="hint-line" /> Add a node and connect it to start building</div>
           )}
@@ -236,12 +284,12 @@ export default function EditorCanvas({
       {libraryOpen && (
         <div className="library-mobile-backdrop" onClick={() => setLibraryOpen(false)}>
           <div className="library-mobile-sheet" role="dialog" aria-modal="true" aria-label="Add a workflow node" onClick={(event) => event.stopPropagation()}>
-            <div className="library-heading">
-              <div><span className="panel-kicker">BUILD</span><h2>Add a step</h2></div>
-              <button className="icon-button" aria-label="Close node picker" onClick={() => setLibraryOpen(false)}><X size={16} /></button>
-            </div>
-            <p className="library-copy">Choose a node to add it to the canvas.</p>
-            <LibraryGroups groups={groups} onAddNode={onAddNode} />
+            <NodeLibrary
+              groups={groups}
+              onAddNode={onAddNode}
+              onCloseMobile={() => setLibraryOpen(false)}
+              isMobile
+            />
           </div>
         </div>
       )}
