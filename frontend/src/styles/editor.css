@@ -327,6 +327,65 @@
   min-height: 0;
   flex: 1;
   background-color: var(--color-canvas-bg);
+  overflow: hidden;
+}
+
+.canvas-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 58%, var(--color-canvas-vignette) 100%);
+}
+
+.canvas-controls-dock {
+  position: absolute;
+  left: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-toolbar);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-glass);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-md);
+}
+
+.canvas-zoom-readout {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  user-select: none;
+}
+
+.canvas-controls-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--color-border);
+}
+
+.canvas-controls-dock .is-locked {
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+}
+
+.react-flow__selection {
+  background: var(--color-accent-soft) !important;
+  border: 1px solid var(--color-accent) !important;
+  border-radius: var(--radius-sm);
+}
+
+.react-flow__nodesselection-rect {
+  background: var(--color-accent-soft) !important;
+  border: 1px dashed var(--color-accent) !important;
+  border-radius: var(--radius-md);
 }
 
 .canvas-inner > .react-flow {

@@ -1,13 +1,15 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   Background,
   BackgroundVariant,
-  Controls,
   MiniMap,
   ReactFlow,
   useReactFlow,
+  useViewport,
 } from "@xyflow/react";
-import { CircleHelp, Plus, X } from "lucide-react";
+import { CircleHelp, Lock, Maximize2, Minus, Plus, Unlock, X } from "lucide-react";
+import { useTheme } from "../theme/ThemeProvider";
+import { IconButton, Tooltip } from "../ui";
 import WorkflowNode from "../WorkflowNode";
 import { nodeIcons } from "./workflowHelpers";
 
@@ -19,12 +21,68 @@ function FitViewOnNodeCount({ count }) {
   useEffect(() => {
     if (!count) return undefined;
     const timer = window.setTimeout(() => {
-      fitView({ padding: 0.15, maxZoom: 1.15 });
+      fitView({ padding: 0.18, maxZoom: 1.15, duration: 220 });
     }, 60);
     return () => window.clearTimeout(timer);
   }, [count, fitView]);
 
   return null;
+}
+
+function CanvasControls({ locked, onToggleLock }) {
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoom } = useViewport();
+
+  return (
+    <div className="canvas-controls-dock" role="toolbar" aria-label="Canvas zoom controls">
+      <Tooltip label="Zoom out" side="top">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          aria-label="Zoom out"
+          onClick={() => zoomOut({ duration: 180 })}
+        >
+          <Minus size={15} />
+        </IconButton>
+      </Tooltip>
+      <span className="canvas-zoom-readout" aria-label="Zoom level">
+        {Math.round((zoom || 1) * 100)}%
+      </span>
+      <Tooltip label="Zoom in" side="top">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          aria-label="Zoom in"
+          onClick={() => zoomIn({ duration: 180 })}
+        >
+          <Plus size={15} />
+        </IconButton>
+      </Tooltip>
+      <span className="canvas-controls-sep" aria-hidden="true" />
+      <Tooltip label="Fit view" side="top">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          aria-label="Fit view"
+          onClick={() => fitView({ padding: 0.18, maxZoom: 1.15, duration: 240 })}
+        >
+          <Maximize2 size={14} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip label={locked ? "Unlock canvas" : "Lock canvas"} side="top">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          aria-label={locked ? "Unlock canvas" : "Lock canvas"}
+          aria-pressed={locked}
+          className={locked ? "is-locked" : ""}
+          onClick={onToggleLock}
+        >
+          {locked ? <Lock size={14} /> : <Unlock size={14} />}
+        </IconButton>
+      </Tooltip>
+    </div>
+  );
 }
 
 function LibraryGroups({ groups, onAddNode }) {
@@ -61,6 +119,9 @@ export default function EditorCanvas({
   onCopyWebhookUrl,
   onRotateWebhookToken,
 }) {
+  const { resolvedTheme } = useTheme();
+  const [canvasLocked, setCanvasLocked] = useState(false);
+
   return (
     <>
       <aside className="node-library">
@@ -97,8 +158,9 @@ export default function EditorCanvas({
           </div>
         </div>
         <div className="canvas-inner">
+          <div className="canvas-vignette" aria-hidden="true" />
           <ReactFlow
-            className="light"
+            className={resolvedTheme}
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -108,20 +170,34 @@ export default function EditorCanvas({
             onNodeClick={(_event, node) => onSelectNode(node.id)}
             onPaneClick={() => onSelectNode(null)}
             deleteKeyCode={["Backspace", "Delete"]}
+            snapToGrid
+            snapGrid={[16, 16]}
+            nodesDraggable={!canvasLocked}
+            nodesConnectable={!canvasLocked}
+            elementsSelectable={!canvasLocked}
             fitView
-            fitViewOptions={{ padding: 0.15, maxZoom: 1.15 }}
+            fitViewOptions={{ padding: 0.18, maxZoom: 1.15 }}
             minZoom={0.25}
-            maxZoom={1.5}
+            maxZoom={1.75}
+            proOptions={{ hideAttribution: true }}
             defaultEdgeOptions={{ type: "smoothstep", animated: true }}
           >
             <FitViewOnNodeCount count={nodes.length} />
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="#cbd5e1" />
-            <Controls position="bottom-left" showInteractive={false} />
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={16}
+              size={1.25}
+              color={resolvedTheme === "dark" ? "#262D3D" : "#CBD2E1"}
+            />
+            <CanvasControls
+              locked={canvasLocked}
+              onToggleLock={() => setCanvasLocked((current) => !current)}
+            />
             <MiniMap
               position="top-right"
               pannable
               zoomable
-              nodeColor={(node) => (node.data?.category === "trigger" ? "#8b5cf6" : node.data?.category === "logic" ? "#10b981" : "#3b82f6")}
+              nodeColor={(node) => (node.data?.category === "trigger" ? "#14B8A6" : node.data?.category === "logic" ? "#F59E0B" : node.data?.category === "integration" ? "#7C5CFF" : "#F97316")}
             />
           </ReactFlow>
           {nodes.length === 1 && edges.length === 0 && (
