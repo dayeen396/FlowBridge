@@ -13,6 +13,7 @@ import {
 import { apiRequest, getErrorMessage } from "./api";
 import RunPage from "./RunPage";
 import { ThemeProvider } from "./theme/ThemeProvider";
+import { ConfirmDialog, ToastProvider, useToast } from "./ui";
 import WorkflowEditor from "./WorkflowEditor";
 
 function routeFromHash() {
@@ -104,6 +105,9 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [guideOpen, setGuideOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const toast = useToast();
 
   useEffect(() => {
     let active = true;
@@ -123,13 +127,18 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
     return () => { active = false; };
   }, [refreshKey]);
 
-  async function deleteWorkflow(workflow) {
-    if (!window.confirm(`Delete "${workflow.name}" and its execution history?`)) return;
+  async function confirmDeleteWorkflow() {
+    if (!pendingDelete) return;
+    setDeleting(true);
     try {
-      await apiRequest(`/workflows/${workflow.id}`, { method: "DELETE" });
-      setWorkflows((current) => current.filter((entry) => entry.id !== workflow.id));
+      await apiRequest(`/workflows/${pendingDelete.id}`, { method: "DELETE" });
+      setWorkflows((current) => current.filter((entry) => entry.id !== pendingDelete.id));
+      toast.success(`Deleted "${pendingDelete.name}"`);
+      setPendingDelete(null);
     } catch (deleteError) {
-      setError(getErrorMessage(deleteError));
+      toast.error(getErrorMessage(deleteError));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -197,7 +206,7 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
                     key={workflow.id}
                     workflow={workflow}
                     onOpen={() => onOpen(workflow.id)}
-                    onDelete={() => deleteWorkflow(workflow)}
+                    onDelete={() => setPendingDelete(workflow)}
                   />
                 ))}
               </div>
@@ -234,6 +243,16 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete workflow"
+        description={pendingDelete ? `Delete "${pendingDelete.name}" and its execution history?` : ""}
+        confirmLabel="Delete workflow"
+        tone="danger"
+        loading={deleting}
+        onConfirm={confirmDeleteWorkflow}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }
@@ -314,7 +333,9 @@ function AppShell() {
 export default function App() {
   return (
     <ThemeProvider>
-      <AppShell />
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
     </ThemeProvider>
   );
 }

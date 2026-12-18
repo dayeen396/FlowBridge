@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState } from "@xyflow/react";
 import { apiRequest, getErrorMessage } from "../api";
+import { useToast } from "../ui";
 import {
   createDefinition,
   createId,
@@ -21,8 +22,18 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const toast = useToast();
   const [dirty, setDirty] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const lastNoticeRef = useRef("");
+  const setNotice = useCallback(
+    (entry) => {
+      if (!entry) return;
+      lastNoticeRef.current = entry.text ?? "";
+      toast.push({ kind: entry.kind ?? "info", text: entry.text ?? "" });
+    },
+    [toast],
+  );
   const [jsonValidity, setJsonValidity] = useState({});
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [credentials, setCredentials] = useState([]);
@@ -77,13 +88,7 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     }
     load();
     return () => { active = false; };
-  }, [workflowId, setEdges, setNodes]);
-
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timeout = window.setTimeout(() => setNotice(null), 6000);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
+  }, [workflowId, setEdges, setNodes, setNotice]);
 
   useEffect(() => {
     if (!dirty) return undefined;
@@ -239,14 +244,22 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
       onOpenRun(queued.execution_id, saved.id);
     } catch (error) {
       applyValidationErrors(error);
-      if (error.message !== notice?.text) setNotice({ kind: "error", text: getErrorMessage(error) });
+      if (error.message !== lastNoticeRef.current) setNotice({ kind: "error", text: getErrorMessage(error) });
     } finally {
       setRunning(false);
     }
   }
 
   function handleBack() {
-    if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    if (dirty) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
+    onBack();
+  }
+
+  function confirmLeave() {
+    setLeaveConfirmOpen(false);
     onBack();
   }
 
@@ -428,8 +441,10 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     dirty,
     saving,
     running,
-    notice,
     setNotice,
+    leaveConfirmOpen,
+    setLeaveConfirmOpen,
+    confirmLeave,
     groups,
     nodes,
     edges,

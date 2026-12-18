@@ -79,7 +79,6 @@ describe("App login and workflow list", () => {
     });
 
     vi.stubGlobal("fetch", fetchMock);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const user = userEvent.setup();
     render(<App />);
@@ -89,7 +88,9 @@ describe("App login and workflow list", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete Order Triage" }));
 
-    expect(confirmSpy).toHaveBeenCalledWith('Delete "Order Triage" and its execution history?');
+    expect(await screen.findByText('Delete "Order Triage" and its execution history?')).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete workflow" }));
+
     await waitFor(() => {
       expect(screen.queryByText("Order Triage")).not.toBeInTheDocument();
     });

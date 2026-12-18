@@ -1,12 +1,13 @@
-import { Check, CircleHelp, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import EditorCanvas from "./editor/EditorCanvas";
 import { CredentialDialog, HistoryDialog } from "./editor/EditorDialogs";
 import EditorToolbar from "./editor/EditorToolbar";
 import McpServersDialog from "./editor/McpServersDialog";
 import NodeInspector from "./editor/NodeInspector";
 import useWorkflowEditor from "./editor/useWorkflowEditor";
+import { ConfirmDialog, EnsureToastProvider } from "./ui";
 
-export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved }) {
+function WorkflowEditorInner({ workflowId, onBack, onOpenRun, onWorkflowSaved }) {
   const editor = useWorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved });
 
   if (editor.loading) {
@@ -105,12 +106,24 @@ export default function WorkflowEditor({ workflowId, onBack, onOpenRun, onWorkfl
         onOpenRun={onOpenRun}
       />
 
-      {editor.notice && (
-        <div className={`toast ${editor.notice.kind}`} role="status">
-          {editor.notice.kind === "success" ? <Check size={16} /> : <CircleHelp size={16} />}
-          {editor.notice.text}
-        </div>
-      )}
+      <ConfirmDialog
+        open={editor.leaveConfirmOpen}
+        title="Unsaved changes"
+        description="You have unsaved changes. Leave without saving?"
+        confirmLabel="Leave editor"
+        cancelLabel="Stay"
+        tone="danger"
+        onConfirm={editor.confirmLeave}
+        onCancel={() => editor.setLeaveConfirmOpen(false)}
+      />
     </div>
+  );
+}
+
+export default function WorkflowEditor(props) {
+  return (
+    <EnsureToastProvider>
+      <WorkflowEditorInner {...props} />
+    </EnsureToastProvider>
   );
 }
