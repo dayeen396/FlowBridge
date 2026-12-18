@@ -28,7 +28,7 @@ describe("App login and workflow list", () => {
 
     render(<App />);
 
-    const link = await screen.findByRole("link", { name: /continue with github/i });
+    const link = await screen.findByRole("link", { name: /sign in with github/i });
     expect(link).toHaveAttribute("href", "/api/auth/github/login");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

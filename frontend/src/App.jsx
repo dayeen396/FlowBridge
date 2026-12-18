@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowUpRight,
   ChevronRight,
   Plus,
   Search,
@@ -9,6 +8,7 @@ import {
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
 import { AppTopbar } from "./components/AppTopbar";
+import { LoginScreen } from "./components/LoginScreen";
 import RunPage from "./RunPage";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ConfirmDialog, ToastProvider, useToast } from "./ui";
@@ -29,40 +29,6 @@ function formatUpdated(value) {
   if (!value) return "Just created";
   const date = new Date(value);
   return `Edited ${date.toLocaleDateString([], { month: "short", day: "numeric" })}`;
-}
-
-function LoginScreen({ loading, error }) {
-  const unavailable = error && error.status !== 401;
-  return (
-    <main className="login-screen">
-      <div className="login-orbit orbit-one" />
-      <div className="login-orbit orbit-two" />
-      <section className="login-card">
-        <div className="brand-mark login-mark">F</div>
-        <p className="eyebrow">YOUR AUTOMATION STUDIO</p>
-        <h1>Make work<br /><span>flow forward.</span></h1>
-        <p className="login-description">Design connected workflows, run them in the background, and keep every step in your control.</p>
-        {loading ? (
-          <div className="login-loading"><span className="loader-dot" /> Checking your workspace</div>
-        ) : (
-          <a className="github-button" href="/api/auth/github/login">
-            <GitHubMark /> Continue with GitHub <ArrowUpRight size={16} />
-          </a>
-        )}
-        {unavailable && <div className="login-error" role="alert">{getErrorMessage(error)}</div>}
-        <div className="login-footnote"><span className="secure-dot" /> Self-hosted · Your workflows stay on your server</div>
-      </section>
-      <div className="login-decoration"><span>FLOWBRIDGE</span><span>Build with clarity.</span></div>
-    </main>
-  );
-}
-
-function GitHubMark() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.56.1.76-.24.76-.54v-2.1c-3.1.68-3.76-1.32-3.76-1.32-.5-1.29-1.24-1.64-1.24-1.64-1.01-.7.08-.69.08-.69 1.12.08 1.71 1.15 1.71 1.15 1 1.7 2.61 1.21 3.25.93.1-.73.39-1.22.71-1.5-2.48-.28-5.09-1.24-5.09-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.11-1.44 3.04-1.14 3.04-1.14.61 1.54.23 2.68.12 2.96.71.78 1.14 1.78 1.14 3.01 0 4.29-2.61 5.23-5.1 5.5.4.35.76 1.03.76 2.08v3.1c0 .3.2.65.77.54A11.1 11.1 0 0 0 12 .9Z" />
-    </svg>
-  );
 }
 
 function WorkflowCard({ workflow, onOpen, onDelete }) {
