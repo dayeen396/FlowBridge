@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
 import RunPage from "./RunPage";
+import { ThemeProvider } from "./theme/ThemeProvider";
 import WorkflowEditor from "./WorkflowEditor";
 
 function routeFromHash() {
@@ -237,7 +238,7 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
   );
 }
 
-export default function App() {
+function AppShell() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
@@ -307,5 +308,13 @@ export default function App() {
       onOpen={(id) => navigate(`/editor/${id}`)}
       onLogout={logout}
     />
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AppShell />
+    </ThemeProvider>
   );
 }
