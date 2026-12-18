@@ -1,4 +1,5 @@
-import { LoaderCircle, X } from "lucide-react";
+import { X } from "lucide-react";
+import { Button, IconButton, Input, Spinner, StatusPill } from "../ui";
 
 export function CredentialDialog({
   open,
@@ -23,7 +24,7 @@ export function CredentialDialog({
             <span className="panel-kicker">EMAIL DELIVERY</span>
             <h2>Add SMTP credential</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={17} /></button>
+          <IconButton onClick={onClose} aria-label="Close"><X size={17} /></IconButton>
         </div>
         {[
           ["name", "Credential name"],
@@ -35,7 +36,7 @@ export function CredentialDialog({
         ].map(([key, label]) => (
           <label className="field" key={key}>
             <span>{label}</span>
-            <input
+            <Input
               required={key !== "from_address"}
               type={key === "password" ? "password" : key === "port" ? "number" : "text"}
               value={credentialForm[key]}
@@ -53,10 +54,10 @@ export function CredentialDialog({
         </label>
         <p className="muted-copy">Secrets are encrypted before they are stored and are never shown again.</p>
         <div className="dialog-actions">
-          <button className="button secondary" type="button" onClick={onClose}>Cancel</button>
-          <button className="button primary" type="submit" disabled={credentialSaving}>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" loading={credentialSaving}>
             {credentialSaving ? "Saving…" : "Save credential"}
-          </button>
+          </Button>
         </div>
       </form>
     </div>
@@ -86,10 +87,10 @@ export function HistoryDialog({
             <span className="panel-kicker">EXECUTIONS</span>
             <h2>Run history</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={17} /></button>
+          <IconButton onClick={onClose} aria-label="Close"><X size={17} /></IconButton>
         </div>
         {historyLoading ? (
-          <p className="muted-copy"><LoaderCircle className="spin" size={15} /> Loading runs…</p>
+          <p className="muted-copy"><Spinner size={15} label="Loading runs…" /></p>
         ) : historyItems.length === 0 ? (
           <p className="muted-copy">No executions recorded for this workflow yet.</p>
         ) : (
@@ -104,7 +105,7 @@ export function HistoryDialog({
                   onOpenRun(item.id, recordId);
                 }}
               >
-                <span className={`run-status ${item.status}`}>{item.status}</span>
+                <StatusPill status={item.status} />
                 <span className="history-meta">
                   <strong>{item.trigger_type} trigger</strong>
                   <small>{new Date(item.queued_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
