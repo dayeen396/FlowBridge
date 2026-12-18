@@ -455,6 +455,26 @@ export default function EditorCanvas({
               )}
             </div>
           )}
+          {nodes.length === 0 && (
+            <div className="canvas-onboarding-card" role="region" aria-label="Start with a trigger">
+              <span className="panel-kicker">GET STARTED</span>
+              <h3>Start with a trigger</h3>
+              <p>Every workflow begins with a trigger node. Pick one to drop onto the canvas.</p>
+              <div className="canvas-onboarding-actions">
+                {(groups.find((g) => g.category === "trigger")?.entries ?? []).map((spec) => (
+                  <button
+                    key={spec.type}
+                    type="button"
+                    className="ui-btn ui-btn--secondary ui-btn--sm"
+                    onClick={() => onAddNode(spec, { x: 240, y: 200 })}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>{spec.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {nodes.length === 1 && edges.length === 0 && (
             <div className="canvas-hint"><span className="hint-line" /> Add a node and connect it to start building</div>
           )}

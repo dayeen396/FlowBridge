@@ -150,6 +150,288 @@
   gap: 5px;
 }
 
+/* Redesigned MCP & Credentials Dialogs (Part 20) */
+.mcp-dialog-v2 {
+  width: min(680px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.cred-dialog-v2 {
+  width: min(500px, 100%);
+}
+
+.dialog-title-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dialog-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dialog-form-grid--host {
+  grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr);
+}
+
+.mcp-connect-form {
+  display: grid;
+  gap: 10px;
+}
+
+.mcp-cards-list {
+  display: grid;
+  gap: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.mcp-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-elevated);
+}
+
+.mcp-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mcp-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mcp-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mcp-status-dot.is-online {
+  background: var(--color-success);
+  box-shadow: 0 0 0 3px var(--color-success-soft);
+}
+
+.mcp-status-dot.is-idle {
+  background: var(--color-muted);
+}
+
+.mcp-card-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mcp-card-heading strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.mcp-card-url {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mcp-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-refreshed-text {
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-left: auto;
+}
+
+.mcp-tools-accordion {
+  border-top: 1px solid var(--color-border);
+  padding-top: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+.mcp-tools-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--color-accent-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.mcp-tools-list {
+  display: grid;
+  gap: 6px;
+}
+
+.mcp-tool-item {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.mcp-tool-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-tool-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mcp-tool-info code {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.mcp-tool-info small {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.mcp-schema-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border);
+  background: var(--color-raised);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.mcp-schema-btn:hover {
+  border-color: var(--color-accent-border);
+  color: var(--color-accent-text);
+}
+
+.mcp-schema-pre {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--color-code-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 180px;
+}
+
+.mcp-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--color-border-strong);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.cred-security-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+  font-size: var(--text-xs);
+}
+
+.cred-security-note svg {
+  flex-shrink: 0;
+}
+
+/* Empty-canvas onboarding card */
+.canvas-onboarding-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: var(--z-toolbar);
+  width: min(360px, calc(100% - 32px));
+  padding: var(--space-6);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+  display: grid;
+  gap: 8px;
+}
+
+.canvas-onboarding-card h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  color: var(--color-text);
+}
+
+.canvas-onboarding-card p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  line-height: var(--leading-normal);
+}
+
+.canvas-onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+@media (max-width: 560px) {
+  .dialog-form-grid,
+  .dialog-form-grid--host {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Shortcuts Dialog & Context Menu (Part 19) */
 .shortcuts-dialog {
   width: min(500px, 100%);

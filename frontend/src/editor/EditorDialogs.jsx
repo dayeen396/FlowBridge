@@ -1,4 +1,5 @@
-import { X } from "lucide-react";
+import { useEffect } from "react";
+import { Mail, ShieldCheck, X } from "lucide-react";
 import { Button, IconButton, Input, Spinner, StatusPill } from "../ui";
 
 export function CredentialDialog({
@@ -9,6 +10,15 @@ export function CredentialDialog({
   credentialSaving,
   onSave,
 }) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
@@ -18,32 +28,83 @@ export function CredentialDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <form className="dialog-card" onSubmit={onSave}>
+      <form className="dialog-card cred-dialog-v2" onSubmit={onSave}>
         <div className="dialog-heading">
-          <div>
-            <span className="panel-kicker">EMAIL DELIVERY</span>
-            <h2>Add SMTP credential</h2>
+          <div className="dialog-title-with-icon">
+            <span className="flow-node-tile tone-action" aria-hidden="true">
+              <Mail size={17} />
+            </span>
+            <div>
+              <span className="panel-kicker">EMAIL DELIVERY</span>
+              <h2>Add SMTP credential</h2>
+            </div>
           </div>
-          <IconButton onClick={onClose} aria-label="Close"><X size={17} /></IconButton>
+          <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </IconButton>
         </div>
-        {[
-          ["name", "Credential name"],
-          ["host", "SMTP host"],
-          ["port", "Port"],
-          ["username", "Username"],
-          ["password", "Password"],
-          ["from_address", "Default from address"],
-        ].map(([key, label]) => (
-          <label className="field" key={key}>
-            <span>{label}</span>
+
+        <label className="field">
+          <span>Credential name</span>
+          <Input
+            required
+            placeholder="Ops Postmark SMTP"
+            value={credentialForm.name}
+            onChange={(event) => setCredentialForm((form) => ({ ...form, name: event.target.value }))}
+          />
+        </label>
+
+        <div className="dialog-form-grid dialog-form-grid--host">
+          <label className="field">
+            <span>SMTP host</span>
             <Input
-              required={key !== "from_address"}
-              type={key === "password" ? "password" : key === "port" ? "number" : "text"}
-              value={credentialForm[key]}
-              onChange={(event) => setCredentialForm((form) => ({ ...form, [key]: event.target.value }))}
+              required
+              mono
+              placeholder="smtp.postmarkapp.com"
+              value={credentialForm.host}
+              onChange={(event) => setCredentialForm((form) => ({ ...form, host: event.target.value }))}
             />
           </label>
-        ))}
+          <label className="field">
+            <span>Port</span>
+            <Input
+              required
+              type="number"
+              value={credentialForm.port}
+              onChange={(event) => setCredentialForm((form) => ({ ...form, port: event.target.value }))}
+            />
+          </label>
+        </div>
+
+        <div className="dialog-form-grid">
+          <label className="field">
+            <span>Username</span>
+            <Input
+              required
+              value={credentialForm.username}
+              onChange={(event) => setCredentialForm((form) => ({ ...form, username: event.target.value }))}
+            />
+          </label>
+          <label className="field">
+            <span>Password</span>
+            <Input
+              required
+              type="password"
+              value={credentialForm.password}
+              onChange={(event) => setCredentialForm((form) => ({ ...form, password: event.target.value }))}
+            />
+          </label>
+        </div>
+
+        <label className="field">
+          <span>Default from address</span>
+          <Input
+            placeholder="alerts@example.com"
+            value={credentialForm.from_address}
+            onChange={(event) => setCredentialForm((form) => ({ ...form, from_address: event.target.value }))}
+          />
+        </label>
+
         <label className="toggle-field">
           <span>Use STARTTLS</span>
           <input
@@ -52,7 +113,12 @@ export function CredentialDialog({
             onChange={(event) => setCredentialForm((form) => ({ ...form, starttls: event.target.checked }))}
           />
         </label>
-        <p className="muted-copy">Secrets are encrypted before they are stored and are never shown again.</p>
+
+        <div className="cred-security-note">
+          <ShieldCheck size={14} aria-hidden="true" />
+          <span>Secrets are encrypted before storage and are never returned by the API.</span>
+        </div>
+
         <div className="dialog-actions">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" loading={credentialSaving}>
