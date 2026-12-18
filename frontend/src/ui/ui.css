@@ -134,6 +134,10 @@
   padding: 0 var(--space-3);
 }
 
+.ui-select {
+  padding-right: 28px;
+}
+
 .ui-input--sm,
 .ui-select--sm {
   height: 30px;

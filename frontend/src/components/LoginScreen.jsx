@@ -30,14 +30,14 @@ function MiniWorkflowGraphic() {
 
       <div className="login-graph-canvas">
         <svg className="login-graph-edges" viewBox="0 0 520 300" fill="none" preserveAspectRatio="xMidYMid meet">
-          <path d="M 168 150 C 202 150, 206 150, 232 150" className="login-edge-base" />
-          <path d="M 168 150 C 202 150, 206 150, 232 150" className="login-edge-flow" />
+          <path d="M 148 150 C 184 150, 192 150, 222 150" className="login-edge-base" />
+          <path d="M 148 150 C 184 150, 192 150, 222 150" className="login-edge-flow" />
 
-          <path d="M 358 134 C 392 134, 392 84, 422 84" className="login-edge-base" />
-          <path d="M 358 134 C 392 134, 392 84, 422 84" className="login-edge-flow login-edge-flow--true" />
+          <path d="M 344 134 C 382 134, 384 86, 414 86" className="login-edge-base" />
+          <path d="M 344 134 C 382 134, 384 86, 414 86" className="login-edge-flow login-edge-flow--true" />
 
-          <path d="M 358 166 C 392 166, 392 218, 422 218" className="login-edge-base" />
-          <path d="M 358 166 C 392 166, 392 218, 422 218" className="login-edge-flow login-edge-flow--muted" />
+          <path d="M 344 166 C 382 166, 384 214, 414 214" className="login-edge-base" />
+          <path d="M 344 166 C 382 166, 384 214, 414 214" className="login-edge-flow login-edge-flow--muted" />
         </svg>
 
         <div className="login-mini-node login-mini-node--trigger">
