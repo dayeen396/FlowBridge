@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
+import { CommandPalette } from "./editor/CommandPalette";
 import EditorCanvas from "./editor/EditorCanvas";
 import { CredentialDialog, HistoryDialog } from "./editor/EditorDialogs";
 import EditorToolbar from "./editor/EditorToolbar";
@@ -9,6 +11,18 @@ import { ConfirmDialog, EnsureToastProvider } from "./ui";
 
 function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, onWorkflowSaved }) {
   const editor = useWorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   if (editor.loading) {
     return <div className="center-state"><LoaderCircle className="spin" size={22} /> Loading workflow…</div>;
@@ -35,6 +49,7 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         onExport={editor.exportWorkflow}
         onImportFile={editor.handleImportFile}
         onOpenMcpDialog={() => editor.setMcpDialog(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
         onSave={editor.saveWorkflow}
         onRun={editor.runWorkflow}
       />
@@ -110,6 +125,21 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         historyItems={editor.historyItems}
         recordId={editor.record?.id}
         onOpenRun={onOpenRun}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        groups={editor.groups}
+        canExport={Boolean(editor.record?.id)}
+        onAddNode={editor.addNode}
+        onSave={editor.saveWorkflow}
+        onRun={editor.runWorkflow}
+        onTidy={editor.tidyLayout}
+        onBack={editor.handleBack}
+        onOpenMcp={() => editor.setMcpDialog(true)}
+        onExport={editor.exportWorkflow}
+        onOpenHistory={editor.openHistory}
       />
 
       <ConfirmDialog
