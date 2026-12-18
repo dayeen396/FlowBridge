@@ -100,7 +100,26 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
-  const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
+  const mcpServerNames = useMemo(() => {
+    const map = new Map();
+    for (const server of mcpServers) {
+      map.set(server.id, server.name);
+    }
+    return map;
+  }, [mcpServers]);
+
+  const decoratedNodes = useMemo(
+    () =>
+      nodes.map((node) => {
+        if (node.data?.nodeType !== "mcp_tool") return node;
+        const serverName = mcpServerNames.get(node.data?.params?.server_id) ?? "";
+        if (node.data.mcpServerName === serverName) return node;
+        return { ...node, data: { ...node.data, mcpServerName: serverName } };
+      }),
+    [nodes, mcpServerNames],
+  );
+
+  const selectedNode = decoratedNodes.find((node) => node.id === selectedId) ?? null;
   const invalidFields = Object.keys(jsonValidity).filter((key) => jsonValidity[key]);
   const groups = useMemo(() => {
     const order = ["trigger", "logic", "action", "integration"];
@@ -446,7 +465,7 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     setLeaveConfirmOpen,
     confirmLeave,
     groups,
-    nodes,
+    nodes: decoratedNodes,
     edges,
     selectedNode,
     setSelectedId,

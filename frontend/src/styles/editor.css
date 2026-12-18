@@ -459,6 +459,275 @@
   to { stroke-dashoffset: -10; }
 }
 
+/* Redesigned Node Cards (Part 12) */
+.flow-node-card {
+  position: relative;
+  width: 248px;
+  padding: 12px 14px 12px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.flow-node-card:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.flow-node-card.is-selected {
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-glow-accent);
+}
+
+.flow-node-card.has-error {
+  border-color: var(--color-danger);
+  box-shadow: var(--shadow-glow-danger);
+}
+
+.flow-node-card.run-running {
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-glow-accent);
+}
+
+.flow-node-card.run-success {
+  border-color: var(--color-success);
+  box-shadow: var(--shadow-glow-success);
+}
+
+.flow-node-card.run-failed {
+  border-color: var(--color-danger);
+  box-shadow: var(--shadow-glow-danger);
+}
+
+.flow-node-card.run-skipped {
+  opacity: 0.62;
+}
+
+.flow-node-card.is-dropping {
+  animation: fb-node-pop 280ms var(--ease-spring);
+}
+
+@keyframes fb-node-pop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.flow-node-accent {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--cat-action);
+}
+
+.flow-node-card.tone-trigger .flow-node-accent { background: var(--cat-trigger); }
+.flow-node-card.tone-logic .flow-node-accent { background: var(--cat-logic); }
+.flow-node-card.tone-data .flow-node-accent { background: var(--cat-data); }
+.flow-node-card.tone-action .flow-node-accent { background: var(--cat-action); }
+.flow-node-card.tone-integration .flow-node-accent { background: var(--cat-integration); }
+
+.flow-node-header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.flow-node-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+.flow-node-tile.tone-trigger {
+  background: var(--cat-trigger-soft);
+  color: var(--cat-trigger-text);
+}
+
+.flow-node-tile.tone-logic {
+  background: var(--cat-logic-soft);
+  color: var(--cat-logic-text);
+}
+
+.flow-node-tile.tone-data {
+  background: var(--cat-data-soft);
+  color: var(--cat-data-text);
+}
+
+.flow-node-tile.tone-action {
+  background: var(--cat-action-soft);
+  color: var(--cat-action-text);
+}
+
+.flow-node-tile.tone-integration {
+  background: var(--cat-integration-soft);
+  color: var(--cat-integration-text);
+}
+
+.flow-node-heading {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.flow-node-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-node-subtitle {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-node-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.flow-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.flow-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-chip--trigger {
+  background: var(--cat-trigger-soft);
+  color: var(--cat-trigger-text);
+}
+
+.flow-chip--mcp {
+  background: var(--cat-integration-soft);
+  color: var(--cat-integration-text);
+}
+
+.flow-chip--error {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.flow-node-run-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.flow-node-run-badge.is-running {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.flow-node-run-badge.is-success {
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+
+.flow-node-run-badge.is-failed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.flow-node-run-badge.is-skipped {
+  background: var(--color-subtle);
+  color: var(--color-muted);
+}
+
+/* Input & output handles that grow on hover */
+.flow-port.react-flow__handle {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 50% !important;
+  border: 2px solid var(--color-raised) !important;
+  background: var(--color-border-strong) !important;
+  transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.flow-node-card:hover .flow-port.react-flow__handle {
+  background: var(--color-accent) !important;
+}
+
+.flow-port.react-flow__handle:hover {
+  transform: scale(1.45);
+  background: var(--color-accent-hover) !important;
+  box-shadow: 0 0 0 4px var(--color-accent-soft);
+}
+
+.flow-port--true.react-flow__handle {
+  background: var(--color-success) !important;
+}
+
+.flow-port--false.react-flow__handle {
+  background: var(--color-danger) !important;
+}
+
+.flow-branch-tag {
+  position: absolute;
+  right: 12px;
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.flow-branch-tag--true {
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+
+.flow-branch-tag--false {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
 .flow-node {
   position: relative;
   width: 220px;
