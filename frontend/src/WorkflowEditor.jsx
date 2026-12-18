@@ -7,7 +7,7 @@ import NodeInspector from "./editor/NodeInspector";
 import useWorkflowEditor from "./editor/useWorkflowEditor";
 import { ConfirmDialog, EnsureToastProvider } from "./ui";
 
-function WorkflowEditorInner({ workflowId, onBack, onOpenRun, onWorkflowSaved }) {
+function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, onWorkflowSaved }) {
   const editor = useWorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved });
 
   if (editor.loading) {
@@ -17,6 +17,8 @@ function WorkflowEditorInner({ workflowId, onBack, onOpenRun, onWorkflowSaved })
   return (
     <div className="editor-page">
       <EditorToolbar
+        user={user}
+        onLogout={onLogout}
         name={editor.name}
         description={editor.description}
         dirty={editor.dirty}

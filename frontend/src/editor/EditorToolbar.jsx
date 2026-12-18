@@ -8,8 +8,13 @@ import {
   Save,
   Upload,
 } from "lucide-react";
+import { BrandMark } from "../components/BrandMark";
+import { ThemeToggle } from "../components/ThemeToggle";
+import { UserMenu } from "../components/AppTopbar";
 
 export default function EditorToolbar({
+  user,
+  onLogout,
   name,
   description,
   dirty,
@@ -32,7 +37,7 @@ export default function EditorToolbar({
     <header className="editor-topbar">
       <div className="editor-brand">
         <button className="icon-button back-button" onClick={onBack} aria-label="Back to workflows"><ArrowLeft size={18} /></button>
-        <span className="brand-mark small">F</span>
+        <BrandMark size={26} />
         <span className="brand-word">flow<span>bridge</span></span>
         <span className="crumb-separator">/</span>
         <span className="crumb-current">Editor</span>
@@ -79,6 +84,8 @@ export default function EditorToolbar({
           {running ? <LoaderCircle className="spin" size={16} /> : <Play size={15} fill="currentColor" />}
           <span>{running ? "Queueing…" : "Run workflow"}</span>
         </button>
+        <ThemeToggle />
+        <UserMenu user={user} onLogout={onLogout} />
       </div>
     </header>
   );

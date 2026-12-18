@@ -2,15 +2,13 @@ import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
   ChevronRight,
-  CircleHelp,
-  Clock3,
-  LogOut,
   Plus,
   Search,
   Workflow as WorkflowIcon,
   X,
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
+import { AppTopbar } from "./components/AppTopbar";
 import RunPage from "./RunPage";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ConfirmDialog, ToastProvider, useToast } from "./ui";
@@ -144,34 +142,15 @@ function HomePage({ user, onCreate, onOpen, onLogout, refreshKey }) {
 
   const filtered = workflows.filter((workflow) => workflow.name.toLowerCase().includes(query.toLowerCase()));
   return (
-    <div className="home-shell">
-      <aside className="app-sidebar">
-        <a className="sidebar-brand" href="#/">
-          <span className="brand-mark small">F</span><span className="brand-word">flow<span>bridge</span></span>
-        </a>
-        <div className="workspace-switcher">
-          <div className="workspace-avatar">{(user.name || user.login).slice(0, 1).toUpperCase()}</div>
-          <div><strong>{user.name || user.login}</strong><small>Personal workspace</small></div>
-          <ChevronRight size={14} />
-        </div>
-        <div className="sidebar-section-label">WORKSPACE</div>
-        <button className="sidebar-nav active"><WorkflowIcon size={17} /> Workflows <span>{workflows.length}</span></button>
-        <button className="sidebar-nav disabled" title="Execution history is available per workflow"><Clock3 size={17} /> Activity</button>
-        <div className="sidebar-bottom">
-          <button type="button" className="sidebar-help" onClick={() => setGuideOpen(true)}><CircleHelp size={17} /><span><strong>Need a hand?</strong><small>Read the quick-start guide</small></span><ArrowUpRight size={14} /></button>
-          <button className="sidebar-user" onClick={onLogout}>
-            {user.avatar_url ? <img src={user.avatar_url} alt="" /> : <span className="user-avatar">{(user.name || user.login).slice(0, 1).toUpperCase()}</span>}
-            <span><strong>{user.name || user.login}</strong><small>@{user.login}</small></span>
-            <LogOut size={15} />
-          </button>
-        </div>
-      </aside>
+    <div className="fb-page-shell">
+      <AppTopbar
+        breadcrumbs={[{ label: "Workflows" }]}
+        user={user}
+        onLogout={onLogout}
+        onOpenGuide={() => setGuideOpen(true)}
+      />
 
       <main className="home-main">
-        <header className="home-topbar">
-          <div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>Workflows</strong></div>
-          <div className="api-indicator"><span className="api-indicator-dot" /> API connected</div>
-        </header>
         <div className="home-content">
           <div className="welcome-strip">
             <div className="welcome-copy">
@@ -304,6 +283,8 @@ function AppShell() {
       <WorkflowEditor
         key={route.workflowId}
         workflowId={route.workflowId}
+        user={user}
+        onLogout={logout}
         onBack={() => { setRefreshKey((value) => value + 1); navigate("/"); }}
         onWorkflowSaved={(id) => { setRefreshKey((value) => value + 1); navigate(`/editor/${id}`); }}
         onOpenRun={(executionId, workflowId) => navigate(`/runs/${executionId}/${workflowId}`)}
@@ -314,6 +295,8 @@ function AppShell() {
     return (
       <RunPage
         executionId={route.executionId}
+        user={user}
+        onLogout={logout}
         onBack={() => navigate(route.workflowId ? `/editor/${route.workflowId}` : "/")}
         onOpenWorkflow={(workflowId) => workflowId && navigate(`/editor/${workflowId}`)}
       />

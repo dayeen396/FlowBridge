@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
+import { AppTopbar } from "./components/AppTopbar";
 
 const nodeIcons = {
   manual_trigger: Play,
@@ -88,7 +89,7 @@ function NodeRunCard({ run, attempts }) {
   );
 }
 
-export default function RunPage({ executionId, onBack, onOpenWorkflow }) {
+export default function RunPage({ executionId, user, onLogout, onBack, onOpenWorkflow }) {
   const [execution, setExecution] = useState(null);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -147,34 +148,36 @@ export default function RunPage({ executionId, onBack, onOpenWorkflow }) {
 
   return (
     <div className="run-page">
-      <header className="run-topbar">
-        <div className="editor-brand">
-          <button className="icon-button back-button" onClick={onBack} aria-label="Back to workflows"><ArrowLeft size={18} /></button>
-          <span className="brand-mark small">F</span>
-          <span className="brand-word">flow<span>bridge</span></span>
-          <span className="crumb-separator">/</span>
-          <span className="crumb-current">Run details</span>
-        </div>
-        {execution && (
-          <div className="run-topbar-actions">
-            {!terminal.has(execution.status) && (
-              <button
-                type="button"
-                className="button secondary compact"
-                onClick={cancelRun}
-                disabled={cancelling}
-              >
-                <Ban size={15} />
-                <span>{cancelling ? "Cancelling…" : "Cancel run"}</span>
-              </button>
-            )}
-            <div className={`execution-status ${execution.status}`}>
-              <StatusIcon status={execution.status} />
-              {execution.status}
+      <AppTopbar
+        breadcrumbs={[
+          { label: "Workflows", onClick: onBack },
+          { label: "Run details" },
+        ]}
+        user={user}
+        onLogout={onLogout}
+        onNavigateHome={onBack}
+        actions={
+          execution ? (
+            <div className="run-topbar-actions">
+              {!terminal.has(execution.status) && (
+                <button
+                  type="button"
+                  className="button secondary compact"
+                  onClick={cancelRun}
+                  disabled={cancelling}
+                >
+                  <Ban size={15} />
+                  <span>{cancelling ? "Cancelling…" : "Cancel run"}</span>
+                </button>
+              )}
+              <div className={`execution-status ${execution.status}`}>
+                <StatusIcon status={execution.status} />
+                {execution.status}
+              </div>
             </div>
-          </div>
-        )}
-      </header>
+          ) : null
+        }
+      />
 
       <main className="run-content">
         <div className="run-page-heading">
