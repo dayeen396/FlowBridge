@@ -62,6 +62,8 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         {editor.selectedNode && (
           <NodeInspector
             node={editor.selectedNode}
+            nodes={editor.nodes}
+            edges={editor.edges}
             onUpdate={(patch) => (patch === null ? editor.setSelectedId(null) : editor.updateSelected(patch))}
             onDelete={editor.deleteSelected}
             invalidFields={editor.invalidFields}

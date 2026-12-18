@@ -67,8 +67,7 @@ a {
   color: inherit;
 }
 
-img,
-svg {
+img {
   display: block;
   max-width: 100%;
 }

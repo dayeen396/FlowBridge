@@ -114,6 +114,7 @@ function WorkflowNode({ data, selected }) {
       className={[
         "flow-node-card",
         `tone-${tone}`,
+        isCondition ? "has-branches" : "",
         selected ? "is-selected" : "",
         data.validationError ? "has-error" : "",
         runStatus ? `run-${runStatus}` : "",
