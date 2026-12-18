@@ -73,23 +73,28 @@ describe("RunPage", () => {
     };
 
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(execution))));
+    const user = userEvent.setup();
 
     render(<RunPage executionId="exec-123" onBack={vi.fn()} onOpenWorkflow={vi.fn()} />);
 
     expect(await screen.findByText("3 nodes")).toBeInTheDocument();
-    expect(screen.getByText("Start")).toBeInTheDocument();
-    expect(screen.getByText("Triage MCP")).toBeInTheDocument();
-    expect(screen.getByText("Notify Team")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /start/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /triage mcp/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /notify team/i })).toBeInTheDocument();
 
-    expect(screen.getByText("success")).toBeInTheDocument();
-    expect(screen.getAllByText("failed").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("skipped")).toBeInTheDocument();
-    expect(screen.getByText("No active input reached this node.")).toBeInTheDocument();
+    // Failed node is selected by default so both top-level and node error are visible
     expect(screen.getAllByText("MCP_ERROR").length).toBe(2);
     expect(
       screen.getAllByText("MCP tool 'triage_order' returned an error: inventory service down").length,
     ).toBe(2);
+
+    // Click Start node in timeline to inspect its JSON output
+    await user.click(screen.getByRole("option", { name: /start/i }));
     expect(screen.getByText(/ORD-1/)).toBeInTheDocument();
+
+    // Click Notify Team node in timeline to inspect its skipped message
+    await user.click(screen.getByRole("option", { name: /notify team/i }));
+    expect(screen.getByText("No active input reached this node.")).toBeInTheDocument();
   });
 
   it("shows a page alert when fetching the execution fails", async () => {

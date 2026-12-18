@@ -13,16 +13,19 @@ import {
   Mail,
   Play,
   PlugZap,
-  RefreshCw,
+  Radio,
   SkipForward,
+  Timer,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
 import { AppTopbar } from "./components/AppTopbar";
+import { Badge, Button, Spinner, StatusPill } from "./ui";
 
-const nodeIcons = {
+const NODE_ICONS = {
   manual_trigger: Play,
-  webhook: CircleDashed,
+  webhook: Radio,
   http_request: Globe2,
   data_processing: Braces,
   condition: GitBranch,
@@ -30,63 +33,34 @@ const nodeIcons = {
   mcp_tool: PlugZap,
 };
 
-const terminal = new Set(["success", "failed", "cancelled"]);
+const TERMINAL = new Set(["success", "failed", "cancelled"]);
 
-function StatusIcon({ status }) {
-  if (status === "success") return <CheckCircle2 size={17} />;
-  if (status === "failed") return <XCircle size={17} />;
-  if (status === "cancelled") return <Ban size={17} />;
-  if (status === "skipped") return <SkipForward size={17} />;
-  if (status === "running") return <LoaderCircle className="spin" size={17} />;
-  return <CircleDashed size={17} />;
+export function StatusIcon({ status, size = 15 }) {
+  if (status === "success") return <CheckCircle2 size={size} aria-hidden="true" />;
+  if (status === "failed") return <XCircle size={size} aria-hidden="true" />;
+  if (status === "cancelled") return <Ban size={size} aria-hidden="true" />;
+  if (status === "skipped") return <SkipForward size={size} aria-hidden="true" />;
+  if (status === "running") return <LoaderCircle className="spin" size={size} aria-hidden="true" />;
+  return <CircleDashed size={size} aria-hidden="true" />;
 }
 
-function formatTime(value) {
+export function formatTime(value) {
   if (!value) return "—";
   return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-function formatDuration(value) {
+export function formatDuration(value) {
   if (value == null) return "—";
   return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(2)} s`;
 }
 
-function NodeRunCard({ run, attempts }) {
-  const Icon = nodeIcons[run.node_type] ?? Braces;
-  const latest = attempts[attempts.length - 1];
-  return (
-    <article className={`run-node-card ${latest.status}`}>
-      <div className="run-node-heading">
-        <div className={`run-node-icon ${latest.status}`}><Icon size={16} /></div>
-        <div className="run-node-title">
-          <strong>{run.node_name}</strong>
-          <span>{run.node_type.replaceAll("_", " ")}</span>
-        </div>
-        <span className={`run-status ${latest.status}`}><StatusIcon status={latest.status} />{latest.status}</span>
-      </div>
-      {attempts.map((attempt) => (
-        <section className="attempt-block" key={attempt.id}>
-          <div className="attempt-label">
-            <span>Attempt {attempt.attempt}</span>
-            {attempt.duration_ms != null && <span>{formatDuration(attempt.duration_ms)}</span>}
-          </div>
-          {attempt.error && (
-            <div className="node-error">
-              <AlertCircle size={15} />
-              <div><strong>{attempt.error.code}</strong><p>{attempt.error.message}</p></div>
-            </div>
-          )}
-          {attempt.output && Object.keys(attempt.output).length > 0 && (
-            <div className="node-output">
-              <div className="output-label"><span>OUTPUT</span><span>{Object.keys(attempt.output).join(", ")}</span></div>
-              <pre>{JSON.stringify(attempt.output, null, 2)}</pre>
-            </div>
-          )}
-        </section>
-      ))}
-      {latest.status === "skipped" && <p className="skipped-note">No active input reached this node.</p>}
-    </article>
-  );
+function computeTotalDurationMs(execution) {
+  if (!execution) return null;
+  const start = execution.started_at ?? execution.queued_at;
+  if (!start) return null;
+  if (!execution.finished_at) return null;
+  const diff = new Date(execution.finished_at).getTime() - new Date(start).getTime();
+  return Number.isFinite(diff) && diff >= 0 ? diff : null;
 }
 
 export default function RunPage({ executionId, user, onLogout, onBack, onOpenWorkflow }) {
@@ -94,6 +68,7 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
   const [cancelling, setCancelling] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState(null);
 
   async function cancelRun() {
     setCancelling(true);
@@ -119,7 +94,7 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
         setExecution(current);
         setError("");
         setLastUpdated(new Date());
-        if (!terminal.has(current.status)) timer = window.setTimeout(poll, 2000);
+        if (!TERMINAL.has(current.status)) timer = window.setTimeout(poll, 2000);
       } catch (requestError) {
         if (!active) return;
         setError(getErrorMessage(requestError));
@@ -139,85 +114,250 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
       if (!groups.has(run.node_id)) groups.set(run.node_id, []);
       groups.get(run.node_id).push(run);
     }
-    return [...groups.entries()].map(([nodeId, attempts]) => ({
-      nodeId,
-      attempts,
-      run: attempts[0],
-    }));
+    return [...groups.entries()].map(([nodeId, attempts]) => {
+      const latest = attempts[attempts.length - 1];
+      const totalDurationMs = attempts.reduce((sum, a) => sum + (a.duration_ms ?? 0), 0);
+      const hasDuration = attempts.some((a) => a.duration_ms != null);
+      return {
+        nodeId,
+        attempts,
+        run: attempts[0],
+        latest,
+        totalDurationMs: hasDuration ? totalDurationMs : null,
+      };
+    });
   }, [execution?.node_runs]);
 
+  const effectiveSelectedId = useMemo(() => {
+    if (selectedNodeId && groupedRuns.some((g) => g.nodeId === selectedNodeId)) {
+      return selectedNodeId;
+    }
+    const failed = groupedRuns.find((g) => g.latest.status === "failed");
+    return failed?.nodeId ?? groupedRuns[0]?.nodeId ?? null;
+  }, [groupedRuns, selectedNodeId]);
+
+  const selectedGroup = groupedRuns.find((g) => g.nodeId === effectiveSelectedId) ?? null;
+  const isLive = Boolean(execution && !TERMINAL.has(execution.status));
+  const totalDurationMs = computeTotalDurationMs(execution);
+
   return (
-    <div className="run-page">
+    <div className="run-page-v2">
       <AppTopbar
         breadcrumbs={[
           { label: "Workflows", onClick: onBack },
-          { label: "Run details" },
+          { label: `Run ${executionId.slice(0, 8)}` },
         ]}
         user={user}
         onLogout={onLogout}
         onNavigateHome={onBack}
         actions={
-          execution ? (
-            <div className="run-topbar-actions">
-              {!terminal.has(execution.status) && (
-                <button
-                  type="button"
-                  className="button secondary compact"
-                  onClick={cancelRun}
-                  disabled={cancelling}
-                >
-                  <Ban size={15} />
-                  <span>{cancelling ? "Cancelling…" : "Cancel run"}</span>
-                </button>
-              )}
-              <div className={`execution-status ${execution.status}`}>
-                <StatusIcon status={execution.status} />
-                {execution.status}
-              </div>
-            </div>
+          isLive ? (
+            <Button
+              variant="danger-ghost"
+              size="sm"
+              loading={cancelling}
+              leftIcon={<Ban size={14} />}
+              onClick={cancelRun}
+            >
+              {cancelling ? "Cancelling…" : "Cancel run"}
+            </Button>
           ) : null
         }
       />
 
-      <main className="run-content">
-        <div className="run-page-heading">
-          <div>
-            <button className="text-back" onClick={() => onOpenWorkflow(execution?.workflow_id)}><ArrowLeft size={14} /> Workflow</button>
-            <p className="panel-kicker">EXECUTION</p>
-            <h1>Run details</h1>
-            <p className="run-id">{executionId}</p>
-          </div>
-          {execution && (
-            <div className="run-meta">
-              <span><Clock3 size={15} /> Started {formatTime(execution.started_at ?? execution.queued_at)}</span>
-              <span><RefreshCw size={14} className={!terminal.has(execution.status) ? "spin-slow" : ""} />
-                {terminal.has(execution.status) ? `Updated ${formatTime(lastUpdated)}` : "Refreshing every 2 seconds"}
-              </span>
+      <main className="run-v2-main">
+        <section className="run-v2-header">
+          <div className="run-v2-header-left">
+            <button
+              type="button"
+              className="run-back-link"
+              onClick={() => onOpenWorkflow(execution?.workflow_id)}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>Back to workflow</span>
+            </button>
+            <div className="run-v2-title-row">
+              <h1>Execution details</h1>
+              {execution && <StatusPill status={execution.status} />}
+              {isLive && (
+                <span className="run-polling-badge" aria-live="polite">
+                  <span className="run-polling-dot" aria-hidden="true" />
+                  Live polling
+                </span>
+              )}
             </div>
-          )}
-        </div>
+            <p className="run-v2-id">{executionId}</p>
+          </div>
 
-        {error && <div className="page-alert"><AlertCircle size={16} />{error}</div>}
-        {execution?.error && (
-          <div className="execution-error"><AlertCircle size={18} /><div><strong>{execution.error.code}</strong><p>{execution.error.message}</p></div></div>
-        )}
-        <section className="run-results">
-          <div className="run-section-heading">
-            <div><h2>Node activity</h2><p>Outputs and errors from each workflow step</p></div>
-            {execution && <span>{groupedRuns.length} nodes</span>}
-          </div>
-          {!execution && !error && <div className="run-loading"><LoaderCircle className="spin" size={19} /> Loading execution…</div>}
-          {execution && groupedRuns.length === 0 && (
-            <div className="run-waiting">
-              <span className={`waiting-icon ${execution.status}`}><LoaderCircle className={terminal.has(execution.status) ? "" : "spin"} size={20} /></span>
-              <strong>{terminal.has(execution.status) ? "No node results were recorded" : "Waiting for the worker"}</strong>
-              <p>{terminal.has(execution.status) ? "The execution finished without node-level output." : "This page updates automatically as soon as the run completes."}</p>
+          {execution && (
+            <div className="run-v2-stats">
+              <div className="run-stat-chip">
+                <Timer size={14} aria-hidden="true" />
+                <div>
+                  <small>Duration</small>
+                  <strong>{totalDurationMs != null ? formatDuration(totalDurationMs) : isLive ? "Running…" : "—"}</strong>
+                </div>
+              </div>
+              <div className="run-stat-chip">
+                <Zap size={14} aria-hidden="true" />
+                <div>
+                  <small>Trigger</small>
+                  <strong>{execution.trigger_type || "manual"}</strong>
+                </div>
+              </div>
+              <div className="run-stat-chip">
+                <Clock3 size={14} aria-hidden="true" />
+                <div>
+                  <small>Started</small>
+                  <strong>{formatTime(execution.started_at ?? execution.queued_at)}</strong>
+                </div>
+              </div>
             </div>
           )}
-          <div className="run-node-list">
-            {groupedRuns.map(({ nodeId, run, attempts }) => <NodeRunCard key={nodeId} run={run} attempts={attempts} />)}
-          </div>
         </section>
+
+        {error && (
+          <div className="run-v2-banner is-error" role="alert">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {execution?.error && (
+          <div className="run-v2-banner is-error" role="alert">
+            <AlertCircle size={17} aria-hidden="true" />
+            <div>
+              <strong>{execution.error.code}</strong>
+              <p>{execution.error.message}</p>
+            </div>
+          </div>
+        )}
+
+        {!execution && !error ? (
+          <div className="run-v2-center">
+            <Spinner size={20} label="Loading execution…" />
+          </div>
+        ) : execution && groupedRuns.length === 0 ? (
+          <div className="run-v2-empty">
+            <StatusIcon status={execution.status} size={22} />
+            <strong>
+              {TERMINAL.has(execution.status)
+                ? "No node results were recorded"
+                : "Waiting for the worker"}
+            </strong>
+            <p>
+              {TERMINAL.has(execution.status)
+                ? "The execution finished without node-level output."
+                : "This page updates automatically every 2 seconds as steps run."}
+            </p>
+          </div>
+        ) : (
+          <section className="run-v2-columns">
+            <div className="run-timeline-col">
+              <div className="run-col-header">
+                <h2>Node timeline</h2>
+                <Badge tone="neutral">{groupedRuns.length} nodes</Badge>
+              </div>
+              <div className="run-timeline-list" role="listbox" aria-label="Node runs">
+                {groupedRuns.map(({ nodeId, run, latest, attempts, totalDurationMs: nodeDur }) => {
+                  const Icon = NODE_ICONS[run.node_type] ?? Braces;
+                  const active = nodeId === effectiveSelectedId;
+                  return (
+                    <button
+                      key={nodeId}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`run-tl-item status-${latest.status} ${active ? "is-selected" : ""}`}
+                      onClick={() => setSelectedNodeId(nodeId)}
+                    >
+                      <span className={`run-tl-icon status-${latest.status}`} aria-hidden="true">
+                        <StatusIcon status={latest.status} size={14} />
+                      </span>
+                      <div className="run-tl-body">
+                        <div className="run-tl-top">
+                          <strong>{run.node_name}</strong>
+                          <span className="run-tl-dur">{formatDuration(nodeDur)}</span>
+                        </div>
+                        <div className="run-tl-sub">
+                          <Icon size={12} aria-hidden="true" />
+                          <span>{run.node_type.replaceAll("_", " ")}</span>
+                          <StatusPill status={latest.status} />
+                          {attempts.length > 1 && (
+                            <Badge tone="warning">{attempts.length} attempts</Badge>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {lastUpdated && (
+                <div className="run-tl-footer">
+                  {isLive ? "Refreshing every 2 seconds" : `Last updated ${formatTime(lastUpdated)}`}
+                </div>
+              )}
+            </div>
+
+            <div className="run-detail-col">
+              {selectedGroup ? (
+                <div className="run-detail-card">
+                  <div className="run-detail-header">
+                    <div>
+                      <span className="panel-kicker">
+                        {selectedGroup.run.node_type.replaceAll("_", " ")}
+                      </span>
+                      <h2>{selectedGroup.run.node_name}</h2>
+                    </div>
+                    <StatusPill status={selectedGroup.latest.status} />
+                  </div>
+
+                  {selectedGroup.latest.status === "skipped" && (
+                    <p className="skipped-note">No active input reached this node.</p>
+                  )}
+
+                  {selectedGroup.attempts.map((attempt) => (
+                    <section className="run-attempt-section" key={attempt.id}>
+                      <div className="run-attempt-head">
+                        <strong>Attempt {attempt.attempt}</strong>
+                        <span>{formatDuration(attempt.duration_ms)}</span>
+                      </div>
+
+                      {attempt.error && (
+                        <div className="node-error">
+                          <AlertCircle size={15} aria-hidden="true" />
+                          <div>
+                            <strong>{attempt.error.code}</strong>
+                            <p>{attempt.error.message}</p>
+                          </div>
+                        </div>
+                      )}
+
+                      {attempt.input && Object.keys(attempt.input).length > 0 && (
+                        <div className="node-output">
+                          <div className="output-label">
+                            <span>INPUT</span>
+                          </div>
+                          <pre>{JSON.stringify(attempt.input, null, 2)}</pre>
+                        </div>
+                      )}
+
+                      {attempt.output && Object.keys(attempt.output).length > 0 && (
+                        <div className="node-output">
+                          <div className="output-label">
+                            <span>OUTPUT</span>
+                            <span>{Object.keys(attempt.output).join(", ")}</span>
+                          </div>
+                          <pre>{JSON.stringify(attempt.output, null, 2)}</pre>
+                        </div>
+                      )}
+                    </section>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );
