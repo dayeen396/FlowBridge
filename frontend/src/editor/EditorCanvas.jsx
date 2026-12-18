@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Background,
   BackgroundVariant,
+  MarkerType,
   MiniMap,
   ReactFlow,
   useReactFlow,
@@ -11,9 +12,11 @@ import { CircleHelp, Lock, Maximize2, Minus, Plus, Unlock, X } from "lucide-reac
 import { useTheme } from "../theme/ThemeProvider";
 import { IconButton, Tooltip } from "../ui";
 import WorkflowNode from "../WorkflowNode";
+import WorkflowEdge, { WorkflowConnectionLine } from "./WorkflowEdge";
 import { nodeIcons } from "./workflowHelpers";
 
 const nodeTypes = { workflowNode: WorkflowNode };
+const edgeTypes = { workflowEdge: WorkflowEdge };
 
 function FitViewOnNodeCount({ count }) {
   const { fitView } = useReactFlow();
@@ -122,6 +125,24 @@ export default function EditorCanvas({
   const { resolvedTheme } = useTheme();
   const [canvasLocked, setCanvasLocked] = useState(false);
 
+  const isValidConnection = useCallback(
+    (connection) => {
+      if (!connection.source || !connection.target) return false;
+      if (connection.source === connection.target) return false;
+      const targetNode = nodes.find((node) => node.id === connection.target);
+      if (targetNode?.data?.category === "trigger") return false;
+      const sourceHandle = connection.sourceHandle ?? "main";
+      const duplicate = edges.some(
+        (edge) =>
+          edge.source === connection.source &&
+          (edge.sourceHandle ?? "main") === sourceHandle &&
+          edge.target === connection.target,
+      );
+      return !duplicate;
+    },
+    [nodes, edges],
+  );
+
   return (
     <>
       <aside className="node-library">
@@ -164,6 +185,9 @@ export default function EditorCanvas({
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            connectionLineComponent={WorkflowConnectionLine}
+            isValidConnection={isValidConnection}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
@@ -180,7 +204,10 @@ export default function EditorCanvas({
             minZoom={0.25}
             maxZoom={1.75}
             proOptions={{ hideAttribution: true }}
-            defaultEdgeOptions={{ type: "smoothstep", animated: true }}
+            defaultEdgeOptions={{
+              type: "workflowEdge",
+              markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+            }}
           >
             <FitViewOnNodeCount count={nodes.length} />
             <Background

@@ -1,3 +1,4 @@
+import { MarkerType } from "@xyflow/react";
 import {
   Braces,
   GitBranch,
@@ -94,8 +95,12 @@ export function toFlowEdges(definition) {
     sourceHandle: edge.source_handle ?? "main",
     target: edge.target,
     targetHandle: edge.target_handle ?? "main",
-    type: "smoothstep",
-    animated: true,
+    type: "workflowEdge",
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: 16,
+      height: 16,
+    },
   }));
 }
 

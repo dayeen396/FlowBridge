@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addEdge, useEdgesState, useNodesState } from "@xyflow/react";
+import { addEdge, MarkerType, useEdgesState, useNodesState } from "@xyflow/react";
 import { apiRequest, getErrorMessage } from "../api";
 import { useToast } from "../ui";
 import {
@@ -151,8 +151,12 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
       id: createId("edge"),
       sourceHandle: connection.sourceHandle ?? "main",
       targetHandle: "main",
-      type: "smoothstep",
-      animated: true,
+      type: "workflowEdge",
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 16,
+        height: 16,
+      },
     }, current));
     setDirty(true);
   }, [setEdges]);
