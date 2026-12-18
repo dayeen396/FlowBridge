@@ -13,6 +13,14 @@ FlowBridge is a self-hosted visual workflow automation platform with native Mode
 * **Portable Export & Import**: Export workflows (`GET /api/workflows/{id}/export`) with credential and MCP server UUIDs stripped to names; import (`POST /api/workflows/import`) with `workflow.schema.json` validation and owned-name resolution.
 * **Security Hardening**: GitHub OAuth session auth, CSRF `Origin`/`Referer` enforcement against `FRONTEND_URL`, configurable per-IP rate limiting (Redis with in-memory fallback), Fernet-encrypted credentials at rest, DNS-pinned SSRF blocking for HTTP & MCP URLs (including Docker/private hostnames unless `FLOWBRIDGE_ALLOW_PRIVATE_URLS=true`), and production startup refusal on missing/default `FLOWBRIDGE_SECRET_KEY`.
 
+## UI
+
+FlowBridge ships with an original Light / Dark / System workflow-builder interface built with React 18, `@xyflow/react`, self-hosted Inter Variable & JetBrains Mono fonts, a `Ctrl/Cmd+K` command palette, drag-and-drop node library, resizable node inspector, and live on-canvas execution tracking. See [`docs/ui-design.md`](docs/ui-design.md) for tokens, shortcuts, and component guidelines.
+
+| Visual Workflow Editor (Dark) | Workflows Dashboard (Light) | Execution Timeline & Data Viewer (Dark) |
+|---|---|---|
+| ![FlowBridge Editor](docs/screenshots/editor-dark.png) | ![FlowBridge Home](docs/screenshots/home-light.png) | ![FlowBridge Run Details](docs/screenshots/run-dark.png) |
+
 ## Architecture
 
 ```mermaid
