@@ -8,3 +8,4 @@ export { Spinner } from "./Spinner";
 export { Skeleton } from "./Skeleton";
 export { ToastProvider, EnsureToastProvider, useToast } from "./ToastProvider";
 export { ConfirmDialog } from "./ConfirmDialog";
+export { useFocusTrap } from "./useFocusTrap";

@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Mail, ShieldCheck, X } from "lucide-react";
-import { Button, IconButton, Input, Spinner, StatusPill } from "../ui";
+import { Button, IconButton, Input, Spinner, StatusPill, useFocusTrap } from "../ui";
 
 export function CredentialDialog({
   open,
@@ -10,6 +10,9 @@ export function CredentialDialog({
   credentialSaving,
   onSave,
 }) {
+  const formRef = useRef(null);
+  useFocusTrap(formRef, open);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => {
@@ -28,7 +31,7 @@ export function CredentialDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <form className="dialog-card cred-dialog-v2" onSubmit={onSave}>
+      <form ref={formRef} className="dialog-card cred-dialog-v2" onSubmit={onSave}>
         <div className="dialog-heading">
           <div className="dialog-title-with-icon">
             <span className="flow-node-tile tone-action" aria-hidden="true">
@@ -138,6 +141,18 @@ export function HistoryDialog({
   recordId,
   onOpenRun,
 }) {
+  const historyRef = useRef(null);
+  useFocusTrap(historyRef, open);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
@@ -147,7 +162,7 @@ export function HistoryDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="dialog-card mcp-dialog" role="dialog" aria-modal="true" aria-label="Workflow execution history">
+      <div ref={historyRef} className="dialog-card mcp-dialog" role="dialog" aria-modal="true" aria-label="Workflow execution history">
         <div className="dialog-heading">
           <div>
             <span className="panel-kicker">EXECUTIONS</span>

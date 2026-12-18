@@ -12,7 +12,7 @@ import {
   SunMoon,
 } from "lucide-react";
 import { useTheme } from "../theme/ThemeProvider";
-import { Kbd } from "../ui";
+import { Kbd, useFocusTrap } from "../ui";
 import { nodeIcons } from "./workflowHelpers";
 
 const RECENT_STORAGE_KEY = "flowbridge-recent-commands";
@@ -54,6 +54,8 @@ export function CommandPalette({
   const [activeIndex, setActiveIndex] = useState(0);
   const [recentIds, setRecentIds] = useState(readRecentIds);
   const inputRef = useRef(null);
+  const dialogRef = useRef(null);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -265,6 +267,7 @@ export function CommandPalette({
       }}
     >
       <div
+        ref={dialogRef}
         className="palette-card"
         role="dialog"
         aria-modal="true"

@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
-import { IconButton, Kbd } from "../ui";
+import { IconButton, Kbd, useFocusTrap } from "../ui";
 
 const SHORTCUT_GROUPS = [
   {
@@ -25,6 +25,9 @@ const SHORTCUT_GROUPS = [
 ];
 
 export function ShortcutsDialog({ open, onClose }) {
+  const dialogRef = useRef(null);
+  useFocusTrap(dialogRef, open);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => {
@@ -44,7 +47,7 @@ export function ShortcutsDialog({ open, onClose }) {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="dialog-card shortcuts-dialog" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+      <div ref={dialogRef} className="dialog-card shortcuts-dialog" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
         <div className="dialog-heading">
           <div>
             <span className="panel-kicker">HOTKEYS</span>

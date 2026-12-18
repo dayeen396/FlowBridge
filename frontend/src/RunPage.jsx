@@ -147,7 +147,7 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
               <ArrowLeft size={14} aria-hidden="true" />
               <span>Back to workflow</span>
             </button>
-            <div className="run-v2-title-row">
+            <div className="run-v2-title-row" aria-live="polite">
               <h1>Execution details</h1>
               {execution && <StatusPill status={execution.status} />}
               {isLive && (

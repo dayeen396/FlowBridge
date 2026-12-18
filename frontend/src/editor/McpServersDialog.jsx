@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -10,7 +10,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Badge, Button, IconButton, Input, Select } from "../ui";
+import { Badge, Button, IconButton, Input, Select, useFocusTrap } from "../ui";
 import { formatLastRefreshed } from "./workflowHelpers";
 
 function McpServerCard({ server, onRefresh, onDelete }) {
@@ -138,6 +138,9 @@ export default function McpServersDialog({
   onRefresh,
   onDelete,
 }) {
+  const dialogRef = useRef(null);
+  useFocusTrap(dialogRef, open);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => {
@@ -158,6 +161,7 @@ export default function McpServersDialog({
       }}
     >
       <div
+        ref={dialogRef}
         className="dialog-card mcp-dialog-v2"
         role="dialog"
         aria-modal="true"

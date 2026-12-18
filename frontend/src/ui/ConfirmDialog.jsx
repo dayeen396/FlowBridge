@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
+import { useFocusTrap } from "./useFocusTrap";
 
 export function ConfirmDialog({
   open,
@@ -15,7 +16,9 @@ export function ConfirmDialog({
 }) {
   const titleId = useId();
   const descId = useId();
+  const dialogRef = useRef(null);
   const confirmRef = useRef(null);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -41,6 +44,7 @@ export function ConfirmDialog({
       }}
     >
       <div
+        ref={dialogRef}
         className="dialog-card ui-confirm-dialog"
         role="alertdialog"
         aria-modal="true"
