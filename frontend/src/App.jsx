@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { apiRequest } from "./api";
 import { HomePage } from "./components/HomePage";
 import { LoginScreen } from "./components/LoginScreen";
-import RunPage from "./RunPage";
 import { ThemeProvider } from "./theme/ThemeProvider";
-import { ToastProvider } from "./ui";
-import WorkflowEditor from "./WorkflowEditor";
+import { Spinner, ToastProvider } from "./ui";
+
+const WorkflowEditor = lazy(() => import("./WorkflowEditor"));
+const RunPage = lazy(() => import("./RunPage"));
 
 function routeFromHash() {
   const segments = window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -16,6 +17,14 @@ function routeFromHash() {
     return { page: "run", executionId: segments[1], workflowId: segments[2] ?? "" };
   }
   return { page: "home" };
+}
+
+function PageFallback() {
+  return (
+    <div className="center-state">
+      <Spinner size={20} label="Loading…" />
+    </div>
+  );
 }
 
 function AppShell() {
@@ -62,26 +71,30 @@ function AppShell() {
 
   if (route.page === "editor") {
     return (
-      <WorkflowEditor
-        key={route.workflowId}
-        workflowId={route.workflowId}
-        user={user}
-        onLogout={logout}
-        onBack={() => { setRefreshKey((value) => value + 1); navigate("/"); }}
-        onWorkflowSaved={(id) => { setRefreshKey((value) => value + 1); navigate(`/editor/${id}`); }}
-        onOpenRun={(executionId, workflowId) => navigate(`/runs/${executionId}/${workflowId}`)}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <WorkflowEditor
+          key={route.workflowId}
+          workflowId={route.workflowId}
+          user={user}
+          onLogout={logout}
+          onBack={() => { setRefreshKey((value) => value + 1); navigate("/"); }}
+          onWorkflowSaved={(id) => { setRefreshKey((value) => value + 1); navigate(`/editor/${id}`); }}
+          onOpenRun={(executionId, workflowId) => navigate(`/runs/${executionId}/${workflowId}`)}
+        />
+      </Suspense>
     );
   }
   if (route.page === "run") {
     return (
-      <RunPage
-        executionId={route.executionId}
-        user={user}
-        onLogout={logout}
-        onBack={() => navigate(route.workflowId ? `/editor/${route.workflowId}` : "/")}
-        onOpenWorkflow={(workflowId) => workflowId && navigate(`/editor/${workflowId}`)}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <RunPage
+          executionId={route.executionId}
+          user={user}
+          onLogout={logout}
+          onBack={() => navigate(route.workflowId ? `/editor/${route.workflowId}` : "/")}
+          onOpenWorkflow={(workflowId) => workflowId && navigate(`/editor/${workflowId}`)}
+        />
+      </Suspense>
     );
   }
   return (

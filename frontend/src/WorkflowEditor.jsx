@@ -1,15 +1,20 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { CommandPalette } from "./editor/CommandPalette";
 import EditorCanvas from "./editor/EditorCanvas";
 import { CredentialDialog, HistoryDialog } from "./editor/EditorDialogs";
 import EditorToolbar from "./editor/EditorToolbar";
 import { LiveRunDrawer } from "./editor/LiveRunDrawer";
-import McpServersDialog from "./editor/McpServersDialog";
 import NodeInspector from "./editor/NodeInspector";
-import { ShortcutsDialog } from "./editor/ShortcutsDialog";
 import useWorkflowEditor from "./editor/useWorkflowEditor";
 import { ConfirmDialog, EnsureToastProvider } from "./ui";
+
+const McpServersDialog = lazy(() => import("./editor/McpServersDialog"));
+const CommandPalette = lazy(() =>
+  import("./editor/CommandPalette").then((mod) => ({ default: mod.CommandPalette })),
+);
+const ShortcutsDialog = lazy(() =>
+  import("./editor/ShortcutsDialog").then((mod) => ({ default: mod.ShortcutsDialog })),
+);
 
 function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, onWorkflowSaved }) {
   const editor = useWorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved });
@@ -166,17 +171,21 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         onSave={editor.saveCredential}
       />
 
-      <McpServersDialog
-        open={editor.mcpDialog}
-        onClose={() => editor.setMcpDialog(false)}
-        mcpForm={editor.mcpForm}
-        setMcpForm={editor.setMcpForm}
-        mcpSaving={editor.mcpSaving}
-        onCreate={editor.createMcpServer}
-        mcpServers={editor.mcpServers}
-        onRefresh={editor.refreshMcpServer}
-        onDelete={editor.deleteMcpServer}
-      />
+      {editor.mcpDialog && (
+        <Suspense fallback={null}>
+          <McpServersDialog
+            open={editor.mcpDialog}
+            onClose={() => editor.setMcpDialog(false)}
+            mcpForm={editor.mcpForm}
+            setMcpForm={editor.setMcpForm}
+            mcpSaving={editor.mcpSaving}
+            onCreate={editor.createMcpServer}
+            mcpServers={editor.mcpServers}
+            onRefresh={editor.refreshMcpServer}
+            onDelete={editor.deleteMcpServer}
+          />
+        </Suspense>
+      )}
 
       <HistoryDialog
         open={editor.historyDialog}
@@ -187,23 +196,31 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         onOpenRun={onOpenRun}
       />
 
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        groups={editor.groups}
-        canExport={Boolean(editor.record?.id)}
-        onAddNode={editor.addNode}
-        onSave={editor.saveWorkflow}
-        onRun={editor.runWorkflow}
-        onTidy={editor.tidyLayout}
-        onBack={editor.handleBack}
-        onOpenMcp={() => editor.setMcpDialog(true)}
-        onExport={editor.exportWorkflow}
-        onOpenHistory={editor.openHistory}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-      />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            groups={editor.groups}
+            canExport={Boolean(editor.record?.id)}
+            onAddNode={editor.addNode}
+            onSave={editor.saveWorkflow}
+            onRun={editor.runWorkflow}
+            onTidy={editor.tidyLayout}
+            onBack={editor.handleBack}
+            onOpenMcp={() => editor.setMcpDialog(true)}
+            onExport={editor.exportWorkflow}
+            onOpenHistory={editor.openHistory}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        </Suspense>
+      )}
 
-      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={editor.leaveConfirmOpen}
