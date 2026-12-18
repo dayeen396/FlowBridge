@@ -295,6 +295,7 @@ export default function EditorCanvas({
             fitViewOptions={{ padding: 0.18, maxZoom: 1.15 }}
             minZoom={0.25}
             maxZoom={1.75}
+            onlyRenderVisibleElements
             proOptions={{ hideAttribution: true }}
             defaultEdgeOptions={{
               type: "workflowEdge",

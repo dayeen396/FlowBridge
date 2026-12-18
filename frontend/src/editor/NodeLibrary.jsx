@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, CircleHelp, GripVertical, Search, X } from "lucide-react";
 import { IconButton, Input, Kbd } from "../ui";
 import { getCategoryTone } from "../WorkflowNode";
@@ -12,7 +12,7 @@ const CATEGORY_LABELS = {
   integration: "Integrations & MCP",
 };
 
-export function NodeLibrary({
+export const NodeLibrary = memo(function NodeLibrary({
   groups,
   onAddNode,
   onStartDrag,
@@ -176,4 +176,4 @@ export function NodeLibrary({
       </div>
     </div>
   );
-}
+});

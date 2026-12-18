@@ -146,6 +146,16 @@ select:focus-visible {
   animation: fb-spin 2.4s linear infinite;
 }
 
+/* Smooth short theme switch (disabled under prefers-reduced-motion) */
+html[data-theme-transition="true"],
+html[data-theme-transition="true"] * {
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out) !important;
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,

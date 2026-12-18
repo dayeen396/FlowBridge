@@ -530,12 +530,13 @@
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-modal);
   display: grid;
   place-items: center;
   padding: 20px;
   background: var(--color-backdrop);
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(4px);
+  animation: fb-fade-in 150ms var(--ease-out);
 }
 
 .dialog-card {
@@ -546,7 +547,24 @@
   border: 1px solid var(--color-border);
   border-radius: 16px;
   background: var(--color-surface);
-  box-shadow: 0 24px 70px rgb(15 23 42 / 24%);
+  box-shadow: var(--shadow-lg);
+  animation: fb-dialog-in 180ms var(--ease-out);
+}
+
+@keyframes fb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fb-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .dialog-heading,

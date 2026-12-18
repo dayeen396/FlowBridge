@@ -80,6 +80,12 @@ export function ThemeProvider({ children, defaultMode }) {
 
   const setMode = useCallback((nextMode) => {
     if (!VALID_THEMES.includes(nextMode)) return;
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.themeTransition = "true";
+      window.setTimeout(() => {
+        delete document.documentElement.dataset.themeTransition;
+      }, 200);
+    }
     setModeState(nextMode);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, nextMode);
