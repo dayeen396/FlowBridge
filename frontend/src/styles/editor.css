@@ -834,6 +834,21 @@
   color: var(--color-warning-text);
 }
 
+.canvas-minimap-toggle {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: var(--z-toolbar);
+}
+
+.react-flow__minimap {
+  top: 44px !important;
+  right: 12px !important;
+  border-radius: var(--radius-lg) !important;
+  border: 1px solid var(--color-border) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+
 .react-flow__selection {
   background: var(--color-accent-soft) !important;
   border: 1px solid var(--color-accent) !important;

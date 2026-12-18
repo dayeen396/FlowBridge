@@ -8,10 +8,10 @@ import {
   useReactFlow,
   useViewport,
 } from "@xyflow/react";
-import { Lock, Maximize2, Minus, Plus, Unlock } from "lucide-react";
+import { Lock, Map as MapIcon, Maximize2, Minus, Plus, Sparkles, Unlock } from "lucide-react";
 import { useTheme } from "../theme/ThemeProvider";
 import { IconButton, Tooltip } from "../ui";
-import WorkflowNode from "../WorkflowNode";
+import WorkflowNode, { getCategoryTone } from "../WorkflowNode";
 import { NodeLibrary } from "./NodeLibrary";
 import WorkflowEdge, { WorkflowConnectionLine } from "./WorkflowEdge";
 
@@ -32,9 +32,16 @@ function FitViewOnNodeCount({ count }) {
   return null;
 }
 
-function CanvasControls({ locked, onToggleLock }) {
+function CanvasControls({ locked, onToggleLock, onTidyLayout }) {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const { zoom } = useViewport();
+
+  function handleTidy() {
+    onTidyLayout?.();
+    window.setTimeout(() => {
+      fitView({ padding: 0.18, maxZoom: 1.15, duration: 240 });
+    }, 40);
+  }
 
   return (
     <div className="canvas-controls-dock" role="toolbar" aria-label="Canvas zoom controls">
@@ -72,6 +79,16 @@ function CanvasControls({ locked, onToggleLock }) {
           <Maximize2 size={14} />
         </IconButton>
       </Tooltip>
+      <Tooltip label="Tidy up" side="top">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          aria-label="Tidy up layout"
+          onClick={handleTidy}
+        >
+          <Sparkles size={14} />
+        </IconButton>
+      </Tooltip>
       <Tooltip label={locked ? "Unlock canvas" : "Lock canvas"} side="top">
         <IconButton
           size="sm"
@@ -96,6 +113,7 @@ export default function EditorCanvas({
   libraryOpen,
   setLibraryOpen,
   onAddNode,
+  onTidyLayout,
   onNodesChange,
   onEdgesChange,
   onConnect,
@@ -106,6 +124,7 @@ export default function EditorCanvas({
 }) {
   const { resolvedTheme } = useTheme();
   const [canvasLocked, setCanvasLocked] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(true);
   const [draggingSpec, setDraggingSpec] = useState(null);
   const [dropGhost, setDropGhost] = useState(null);
   const reactFlowInstanceRef = useRef(null);
@@ -257,14 +276,40 @@ export default function EditorCanvas({
             <CanvasControls
               locked={canvasLocked}
               onToggleLock={() => setCanvasLocked((current) => !current)}
+              onTidyLayout={onTidyLayout}
             />
-            <MiniMap
-              position="top-right"
-              pannable
-              zoomable
-              nodeColor={(node) => (node.data?.category === "trigger" ? "#14B8A6" : node.data?.category === "logic" ? "#F59E0B" : node.data?.category === "integration" ? "#7C5CFF" : "#F97316")}
-            />
+            {minimapOpen && (
+              <MiniMap
+                position="top-right"
+                pannable
+                zoomable
+                bgColor={resolvedTheme === "dark" ? "#12151C" : "#FFFFFF"}
+                maskColor={resolvedTheme === "dark" ? "rgba(11, 13, 18, 0.72)" : "rgba(245, 246, 250, 0.72)"}
+                nodeBorderRadius={4}
+                nodeColor={(node) => {
+                  const tone = getCategoryTone(node.data?.category, node.data?.nodeType);
+                  if (tone === "trigger") return "#14B8A6";
+                  if (tone === "logic") return "#F59E0B";
+                  if (tone === "data") return "#3B82F6";
+                  if (tone === "integration") return "#7C5CFF";
+                  return "#F97316";
+                }}
+              />
+            )}
           </ReactFlow>
+          <div className="canvas-minimap-toggle">
+            <Tooltip label={minimapOpen ? "Hide minimap" : "Show minimap"} side="left">
+              <IconButton
+                size="sm"
+                variant="secondary"
+                aria-label={minimapOpen ? "Hide minimap" : "Show minimap"}
+                aria-pressed={minimapOpen}
+                onClick={() => setMinimapOpen((current) => !current)}
+              >
+                <MapIcon size={14} />
+              </IconButton>
+            </Tooltip>
+          </div>
           {dropGhost && draggingSpec && (
             <div
               className="canvas-drop-ghost"

@@ -6,6 +6,7 @@ import {
   createDefinition,
   createId,
   defaultParams,
+  layoutNodesLeftToRight,
   toDefinition,
   toFlowEdges,
   toFlowNodes,
@@ -207,6 +208,12 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
       node.id === selectedId ? { ...node, data: { ...node.data, ...patch, validationError: "" } } : node
     )));
     setDirty(true);
+  }
+
+  function tidyLayout() {
+    setNodes((current) => layoutNodesLeftToRight(current, edges));
+    setDirty(true);
+    setNotice({ kind: "info", text: "Workflow layout tidied" });
   }
 
   function deleteSelected() {
@@ -513,6 +520,7 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     markEdgeChanges,
     onConnect,
     addNode,
+    tidyLayout,
     updateSelected,
     deleteSelected,
     saveWorkflow,

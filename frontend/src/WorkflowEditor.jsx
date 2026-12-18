@@ -48,6 +48,7 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
           libraryOpen={editor.libraryOpen}
           setLibraryOpen={editor.setLibraryOpen}
           onAddNode={editor.addNode}
+          onTidyLayout={editor.tidyLayout}
           onNodesChange={editor.markNodeChanges}
           onEdgesChange={editor.markEdgeChanges}
           onConnect={editor.onConnect}

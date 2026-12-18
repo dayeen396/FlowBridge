@@ -126,6 +126,85 @@ export function createDefinition(catalog) {
   };
 }
 
+export function layoutNodesLeftToRight(nodes, edges) {
+  if (!nodes.length) return nodes;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const incoming = new Map(nodes.map((node) => [node.id, []]));
+  const outgoing = new Map(nodes.map((node) => [node.id, []]));
+
+  for (const edge of edges) {
+    if (!byId.has(edge.source) || !byId.has(edge.target) || edge.source === edge.target) continue;
+    outgoing.get(edge.source).push(edge.target);
+    incoming.get(edge.target).push(edge.source);
+  }
+
+  // Longest-path layering from root/trigger nodes (cycle-safe)
+  const layer = new Map();
+  const roots = nodes.filter((node) => incoming.get(node.id).length === 0);
+  const queue = (roots.length ? roots : [nodes[0]]).map((node) => node.id);
+  for (const id of queue) layer.set(id, 0);
+
+  let guard = nodes.length * nodes.length + 10;
+  while (queue.length > 0 && guard-- > 0) {
+    const currentId = queue.shift();
+    const currentLayer = layer.get(currentId) ?? 0;
+    for (const nextId of outgoing.get(currentId) ?? []) {
+      const candidate = currentLayer + 1;
+      if ((layer.get(nextId) ?? -1) < candidate && candidate < nodes.length) {
+        layer.set(nextId, candidate);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  for (const node of nodes) {
+    if (!layer.has(node.id)) {
+      layer.set(node.id, node.data?.category === "trigger" ? 0 : 1);
+    }
+  }
+
+  const columns = new Map();
+  for (const node of nodes) {
+    const col = layer.get(node.id) ?? 0;
+    if (!columns.has(col)) columns.set(col, []);
+    columns.get(col).push(node);
+  }
+
+  const colSpacing = 320;
+  const rowSpacing = 144;
+  const startX = 80;
+  const centerY = 220;
+  const positioned = new Map();
+
+  for (const [colIndex, colNodes] of [...columns.entries()].sort((a, b) => a[0] - b[0])) {
+    colNodes.sort((a, b) => {
+      const aParents = incoming.get(a.id) ?? [];
+      const bParents = incoming.get(b.id) ?? [];
+      const aAvg = aParents.length
+        ? aParents.reduce((sum, pid) => sum + (positioned.get(pid)?.y ?? byId.get(pid)?.position.y ?? 0), 0) / aParents.length
+        : a.position.y;
+      const bAvg = bParents.length
+        ? bParents.reduce((sum, pid) => sum + (positioned.get(pid)?.y ?? byId.get(pid)?.position.y ?? 0), 0) / bParents.length
+        : b.position.y;
+      if (aAvg !== bAvg) return aAvg - bAvg;
+      return a.position.y - b.position.y;
+    });
+
+    const totalHeight = (colNodes.length - 1) * rowSpacing;
+    const startY = centerY - totalHeight / 2;
+    colNodes.forEach((node, idx) => {
+      const x = Math.round((startX + colIndex * colSpacing) / 16) * 16;
+      const y = Math.round((startY + idx * rowSpacing) / 16) * 16;
+      positioned.set(node.id, { x, y });
+    });
+  }
+
+  return nodes.map((node) => ({
+    ...node,
+    position: positioned.get(node.id) ?? node.position,
+  }));
+}
+
 export function toDefinition(name, description, nodes, edges) {
   return {
     schema_version: 1,
