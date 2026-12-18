@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
 import { AppTopbar } from "./components/AppTopbar";
+import { ErrorPanel, JsonViewer } from "./components/JsonViewer";
 import { NodeTimeline, TimelineStatusIcon } from "./components/NodeTimeline";
 import { Badge, Button, Spinner, StatusPill } from "./ui";
 
@@ -264,34 +265,13 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
                         <span>{formatDuration(attempt.duration_ms)}</span>
                       </div>
 
-                      {attempt.error && (
-                        <div className="node-error">
-                          <AlertCircle size={15} aria-hidden="true" />
-                          <div>
-                            <strong>{attempt.error.code}</strong>
-                            <p>{attempt.error.message}</p>
-                          </div>
-                        </div>
-                      )}
-
-                      {attempt.input && Object.keys(attempt.input).length > 0 && (
-                        <div className="node-output">
-                          <div className="output-label">
-                            <span>INPUT</span>
-                          </div>
-                          <pre>{JSON.stringify(attempt.input, null, 2)}</pre>
-                        </div>
-                      )}
-
-                      {attempt.output && Object.keys(attempt.output).length > 0 && (
-                        <div className="node-output">
-                          <div className="output-label">
-                            <span>OUTPUT</span>
-                            <span>{Object.keys(attempt.output).join(", ")}</span>
-                          </div>
-                          <pre>{JSON.stringify(attempt.output, null, 2)}</pre>
-                        </div>
-                      )}
+                      <ErrorPanel error={attempt.error} />
+                      <JsonViewer title="INPUT" data={attempt.input} />
+                      <JsonViewer
+                        title="OUTPUT"
+                        subtitle={attempt.output ? Object.keys(attempt.output).join(", ") : ""}
+                        data={attempt.output}
+                      />
                     </section>
                   ))}
                 </div>
