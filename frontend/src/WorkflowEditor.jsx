@@ -6,23 +6,66 @@ import { CredentialDialog, HistoryDialog } from "./editor/EditorDialogs";
 import EditorToolbar from "./editor/EditorToolbar";
 import McpServersDialog from "./editor/McpServersDialog";
 import NodeInspector from "./editor/NodeInspector";
+import { ShortcutsDialog } from "./editor/ShortcutsDialog";
 import useWorkflowEditor from "./editor/useWorkflowEditor";
 import { ConfirmDialog, EnsureToastProvider } from "./ui";
 
 function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, onWorkflowSaved }) {
   const editor = useWorkflowEditor({ workflowId, onBack, onOpenRun, onWorkflowSaved });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      const targetTag = event.target?.tagName;
+      const isEditingText =
+        targetTag === "INPUT" ||
+        targetTag === "TEXTAREA" ||
+        targetTag === "SELECT" ||
+        event.target?.isContentEditable;
+
+      if (mod && key === "k") {
         event.preventDefault();
         setPaletteOpen((current) => !current);
+        return;
+      }
+      if (mod && key === "s") {
+        event.preventDefault();
+        if (!editor.saving && editor.invalidFields.length === 0) editor.saveWorkflow();
+        return;
+      }
+      if (mod && event.key === "Enter") {
+        event.preventDefault();
+        if (!editor.running && !editor.saving && editor.invalidFields.length === 0) editor.runWorkflow();
+        return;
+      }
+      if (isEditingText) return;
+
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((current) => !current);
+        return;
+      }
+      if (mod && key === "d" && editor.selectedNode) {
+        event.preventDefault();
+        editor.duplicateNode();
+        return;
+      }
+      if (mod && key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        editor.undo();
+        return;
+      }
+      if (mod && (key === "y" || (key === "z" && event.shiftKey))) {
+        event.preventDefault();
+        editor.redo();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [editor]);
 
   if (editor.loading) {
     return <div className="center-state"><LoaderCircle className="spin" size={22} /> Loading workflow…</div>;
@@ -50,6 +93,7 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         onImportFile={editor.handleImportFile}
         onOpenMcpDialog={() => editor.setMcpDialog(true)}
         onOpenPalette={() => setPaletteOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onSave={editor.saveWorkflow}
         onRun={editor.runWorkflow}
       />
@@ -63,6 +107,9 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
           libraryOpen={editor.libraryOpen}
           setLibraryOpen={editor.setLibraryOpen}
           onAddNode={editor.addNode}
+          onDuplicateNode={editor.duplicateNode}
+          onDeleteNode={editor.deleteNodeById}
+          onDeleteEdge={editor.deleteEdgeById}
           onTidyLayout={editor.tidyLayout}
           onNodesChange={editor.markNodeChanges}
           onEdgesChange={editor.markEdgeChanges}
@@ -140,7 +187,10 @@ function WorkflowEditorInner({ workflowId, user, onLogout, onBack, onOpenRun, on
         onOpenMcp={() => editor.setMcpDialog(true)}
         onExport={editor.exportWorkflow}
         onOpenHistory={editor.openHistory}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <ConfirmDialog
         open={editor.leaveConfirmOpen}

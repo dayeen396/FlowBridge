@@ -8,7 +8,7 @@ import {
   useReactFlow,
   useViewport,
 } from "@xyflow/react";
-import { Lock, Map as MapIcon, Maximize2, Minus, Plus, Sparkles, Unlock } from "lucide-react";
+import { Copy, Lock, Map as MapIcon, Maximize2, Minus, Plus, SlidersHorizontal, Sparkles, Trash2, Unlock } from "lucide-react";
 import { useTheme } from "../theme/ThemeProvider";
 import { IconButton, Tooltip } from "../ui";
 import WorkflowNode, { getCategoryTone } from "../WorkflowNode";
@@ -113,6 +113,9 @@ export default function EditorCanvas({
   libraryOpen,
   setLibraryOpen,
   onAddNode,
+  onDuplicateNode,
+  onDeleteNode,
+  onDeleteEdge,
   onTidyLayout,
   onNodesChange,
   onEdgesChange,
@@ -125,10 +128,36 @@ export default function EditorCanvas({
   const { resolvedTheme } = useTheme();
   const [canvasLocked, setCanvasLocked] = useState(false);
   const [minimapOpen, setMinimapOpen] = useState(true);
+  const [contextMenu, setContextMenu] = useState(null);
   const [draggingSpec, setDraggingSpec] = useState(null);
   const [dropGhost, setDropGhost] = useState(null);
-  const reactFlowInstanceRef = useRef(null);
+  const [rfInstance, setRfInstance] = useState(null);
   const canvasWrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!contextMenu) return undefined;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextMenu]);
+
+  const openContextMenu = useCallback((event, payload) => {
+    event.preventDefault();
+    const rect = canvasWrapRef.current?.getBoundingClientRect();
+    const x = rect ? Math.min(event.clientX - rect.left, Math.max(12, rect.width - 210)) : event.clientX;
+    const y = rect ? Math.min(event.clientY - rect.top, Math.max(12, rect.height - 220)) : event.clientY;
+    const flowPos = rfInstance?.screenToFlowPosition
+      ? rfInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      : null;
+    setContextMenu({ ...payload, x, y, flowPos });
+  }, [rfInstance]);
 
   const specByType = useMemo(() => {
     const map = new Map();
@@ -161,13 +190,12 @@ export default function EditorCanvas({
       const spec = specByType.get(nodeType) ?? draggingSpec;
       setDraggingSpec(null);
       if (!spec) return;
-      const instance = reactFlowInstanceRef.current;
-      const pos = instance?.screenToFlowPosition
-        ? instance.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      const pos = rfInstance?.screenToFlowPosition
+        ? rfInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY })
         : null;
       onAddNode(spec, pos ? { x: pos.x - 120, y: pos.y - 36 } : null);
     },
-    [draggingSpec, onAddNode, specByType],
+    [draggingSpec, onAddNode, rfInstance, specByType],
   );
 
   const isValidConnection = useCallback(
@@ -236,9 +264,7 @@ export default function EditorCanvas({
           <div className="canvas-vignette" aria-hidden="true" />
           <ReactFlow
             className={resolvedTheme}
-            onInit={(instance) => {
-              reactFlowInstanceRef.current = instance;
-            }}
+            onInit={setRfInstance}
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -248,8 +274,17 @@ export default function EditorCanvas({
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            onNodeClick={(_event, node) => onSelectNode(node.id)}
-            onPaneClick={() => onSelectNode(null)}
+            onNodeClick={(_event, node) => {
+              setContextMenu(null);
+              onSelectNode(node.id);
+            }}
+            onPaneClick={() => {
+              setContextMenu(null);
+              onSelectNode(null);
+            }}
+            onNodeContextMenu={(event, node) => openContextMenu(event, { kind: "node", node })}
+            onEdgeContextMenu={(event, edge) => openContextMenu(event, { kind: "edge", edge })}
+            onPaneContextMenu={(event) => openContextMenu(event, { kind: "pane" })}
             deleteKeyCode={["Backspace", "Delete"]}
             snapToGrid
             snapGrid={[16, 16]}
@@ -318,6 +353,106 @@ export default function EditorCanvas({
             >
               <span>Drop to add</span>
               <strong>{draggingSpec.label}</strong>
+            </div>
+          )}
+          {contextMenu && (
+            <div
+              className="canvas-context-menu"
+              role="menu"
+              aria-label="Canvas context menu"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              {contextMenu.kind === "node" && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fb-popover-item"
+                    onClick={() => {
+                      onSelectNode(contextMenu.node.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <SlidersHorizontal size={14} aria-hidden="true" />
+                    <span>Configure node</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fb-popover-item"
+                    onClick={() => {
+                      onDuplicateNode?.(contextMenu.node.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    <span>Duplicate</span>
+                  </button>
+                  <div className="fb-popover-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fb-popover-item fb-popover-item--danger"
+                    onClick={() => {
+                      onDeleteNode?.(contextMenu.node.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Delete node</span>
+                  </button>
+                </>
+              )}
+
+              {contextMenu.kind === "edge" && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fb-popover-item fb-popover-item--danger"
+                  onClick={() => {
+                    onDeleteEdge?.(contextMenu.edge.id);
+                    setContextMenu(null);
+                  }}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>Delete connection</span>
+                </button>
+              )}
+
+              {contextMenu.kind === "pane" && (
+                <>
+                  <div className="context-menu-label">Add node here</div>
+                  {groups.flatMap((g) => g.entries).slice(0, 7).map((spec) => (
+                    <button
+                      key={spec.type}
+                      type="button"
+                      role="menuitem"
+                      className="fb-popover-item"
+                      onClick={() => {
+                        onAddNode(spec, contextMenu.flowPos);
+                        setContextMenu(null);
+                      }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span>{spec.label}</span>
+                    </button>
+                  ))}
+                  <div className="fb-popover-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fb-popover-item"
+                    onClick={() => {
+                      onTidyLayout?.();
+                      setContextMenu(null);
+                    }}
+                  >
+                    <Sparkles size={14} aria-hidden="true" />
+                    <span>Tidy up layout</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
           {nodes.length === 1 && edges.length === 0 && (

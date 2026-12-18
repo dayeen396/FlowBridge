@@ -49,6 +49,46 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
   const importInputRef = useRef(null);
+  const pastRef = useRef([]);
+  const futureRef = useRef([]);
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+
+  useEffect(() => {
+    edgesRef.current = edges;
+  }, [edges]);
+
+  const pushHistory = useCallback(() => {
+    pastRef.current = [
+      ...pastRef.current.slice(-39),
+      { nodes: nodesRef.current, edges: edgesRef.current },
+    ];
+    futureRef.current = [];
+  }, []);
+
+  const undo = useCallback(() => {
+    const prev = pastRef.current.pop();
+    if (!prev) return;
+    futureRef.current.push({ nodes: nodesRef.current, edges: edgesRef.current });
+    setNodes(prev.nodes);
+    setEdges(prev.edges);
+    setDirty(true);
+    setNotice({ kind: "info", text: "Undid change" });
+  }, [setNodes, setEdges, setNotice]);
+
+  const redo = useCallback(() => {
+    const next = futureRef.current.pop();
+    if (!next) return;
+    pastRef.current.push({ nodes: nodesRef.current, edges: edgesRef.current });
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setDirty(true);
+    setNotice({ kind: "info", text: "Redid change" });
+  }, [setNodes, setEdges, setNotice]);
 
   useEffect(() => {
     let active = true;
@@ -147,6 +187,7 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
   }, [onEdgesChange]);
 
   const onConnect = useCallback((connection) => {
+    pushHistory();
     setEdges((current) => addEdge({
       ...connection,
       id: createId("edge"),
@@ -160,9 +201,10 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
       },
     }, current));
     setDirty(true);
-  }, [setEdges]);
+  }, [pushHistory, setEdges]);
 
   function addNode(spec, explicitPosition = null) {
+    pushHistory();
     const index = nodes.length;
     const rightmost = nodes.reduce((x, node) => Math.max(x, node.position.x), 0);
     const rowY = nodes[0]?.position.y ?? 200;
@@ -211,18 +253,60 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
   }
 
   function tidyLayout() {
+    pushHistory();
     setNodes((current) => layoutNodesLeftToRight(current, edges));
     setDirty(true);
     setNotice({ kind: "info", text: "Workflow layout tidied" });
   }
 
-  function deleteSelected() {
-    if (!selectedId) return;
-    setNodes((current) => current.filter((node) => node.id !== selectedId));
-    setEdges((current) => current.filter((edge) => edge.source !== selectedId && edge.target !== selectedId));
-    setSelectedId(null);
+  function duplicateNode(targetId = selectedId) {
+    if (!targetId) return;
+    const source = nodes.find((node) => node.id === targetId);
+    if (!source) return;
+    pushHistory();
+    const cloneId = createId(source.data.nodeType);
+    const clone = {
+      ...source,
+      id: cloneId,
+      selected: false,
+      position: {
+        x: Math.round((source.position.x + 32) / 16) * 16,
+        y: Math.round((source.position.y + 32) / 16) * 16,
+      },
+      data: {
+        ...source.data,
+        name: `${source.data.name} (copy)`,
+        params: structuredClone(source.data.params ?? {}),
+        retry: { ...(source.data.retry ?? {}) },
+        validationError: "",
+        justDropped: true,
+      },
+    };
+    setNodes((current) => [...current, clone]);
+    setSelectedId(cloneId);
+    setDirty(true);
+    setNotice({ kind: "info", text: `Duplicated "${source.data.name}"` });
+  }
+
+  function deleteNodeById(targetId) {
+    if (!targetId) return;
+    pushHistory();
+    setNodes((current) => current.filter((node) => node.id !== targetId));
+    setEdges((current) => current.filter((edge) => edge.source !== targetId && edge.target !== targetId));
+    if (selectedId === targetId) setSelectedId(null);
     setJsonValidity({});
     setDirty(true);
+  }
+
+  function deleteEdgeById(edgeId) {
+    if (!edgeId) return;
+    pushHistory();
+    setEdges((current) => current.filter((edge) => edge.id !== edgeId));
+    setDirty(true);
+  }
+
+  function deleteSelected() {
+    deleteNodeById(selectedId);
   }
 
   const setFieldValidity = useCallback((fieldKey, invalid) => {
@@ -520,7 +604,12 @@ export default function useWorkflowEditor({ workflowId, onBack, onOpenRun, onWor
     markEdgeChanges,
     onConnect,
     addNode,
+    duplicateNode,
+    deleteNodeById,
+    deleteEdgeById,
     tidyLayout,
+    undo,
+    redo,
     updateSelected,
     deleteSelected,
     saveWorkflow,
