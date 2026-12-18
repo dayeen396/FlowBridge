@@ -7,7 +7,11 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "./styles/base.css";
 import "@xyflow/react/dist/style.css";
-import "./style.css";
+import "./styles/components.css";
+import "./styles/layout.css";
+import "./styles/editor.css";
+import "./styles/run-page.css";
+import "./styles/dialogs.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")).render(
