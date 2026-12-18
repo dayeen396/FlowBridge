@@ -287,6 +287,59 @@
   color: var(--color-muted);
 }
 
+.run-tl-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
+.run-tl-spine {
+  width: 2px;
+  flex: 1;
+  min-height: 18px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--color-border);
+}
+
+.run-tl-icon.is-pulsing {
+  animation: run-ring-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes run-ring-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 var(--color-accent-border); }
+  50% { box-shadow: 0 0 0 5px transparent; }
+}
+
+.run-tl-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.run-dur-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-subtle);
+  overflow: hidden;
+}
+
+.run-dur-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  transition: width var(--duration-panel) var(--ease-out);
+}
+
+.run-dur-fill.status-success { background: var(--color-success); }
+.run-dur-fill.status-failed { background: var(--color-danger); }
+.run-dur-fill.status-cancelled { background: var(--color-warning); }
+.run-dur-fill.status-skipped { background: var(--color-muted); }
+
 .run-tl-footer {
   padding: 10px 14px;
   border-top: 1px solid var(--color-border);

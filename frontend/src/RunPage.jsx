@@ -3,46 +3,16 @@ import {
   AlertCircle,
   ArrowLeft,
   Ban,
-  Braces,
-  CheckCircle2,
-  CircleDashed,
   Clock3,
-  GitBranch,
-  Globe2,
-  LoaderCircle,
-  Mail,
-  Play,
-  PlugZap,
-  Radio,
-  SkipForward,
   Timer,
-  XCircle,
   Zap,
 } from "lucide-react";
 import { apiRequest, getErrorMessage } from "./api";
 import { AppTopbar } from "./components/AppTopbar";
+import { NodeTimeline, TimelineStatusIcon } from "./components/NodeTimeline";
 import { Badge, Button, Spinner, StatusPill } from "./ui";
 
-const NODE_ICONS = {
-  manual_trigger: Play,
-  webhook: Radio,
-  http_request: Globe2,
-  data_processing: Braces,
-  condition: GitBranch,
-  send_email: Mail,
-  mcp_tool: PlugZap,
-};
-
 const TERMINAL = new Set(["success", "failed", "cancelled"]);
-
-export function StatusIcon({ status, size = 15 }) {
-  if (status === "success") return <CheckCircle2 size={size} aria-hidden="true" />;
-  if (status === "failed") return <XCircle size={size} aria-hidden="true" />;
-  if (status === "cancelled") return <Ban size={size} aria-hidden="true" />;
-  if (status === "skipped") return <SkipForward size={size} aria-hidden="true" />;
-  if (status === "running") return <LoaderCircle className="spin" size={size} aria-hidden="true" />;
-  return <CircleDashed size={size} aria-hidden="true" />;
-}
 
 export function formatTime(value) {
   if (!value) return "—";
@@ -239,7 +209,7 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
           </div>
         ) : execution && groupedRuns.length === 0 ? (
           <div className="run-v2-empty">
-            <StatusIcon status={execution.status} size={22} />
+            <TimelineStatusIcon status={execution.status} size={22} />
             <strong>
               {TERMINAL.has(execution.status)
                 ? "No node results were recorded"
@@ -258,40 +228,11 @@ export default function RunPage({ executionId, user, onLogout, onBack, onOpenWor
                 <h2>Node timeline</h2>
                 <Badge tone="neutral">{groupedRuns.length} nodes</Badge>
               </div>
-              <div className="run-timeline-list" role="listbox" aria-label="Node runs">
-                {groupedRuns.map(({ nodeId, run, latest, attempts, totalDurationMs: nodeDur }) => {
-                  const Icon = NODE_ICONS[run.node_type] ?? Braces;
-                  const active = nodeId === effectiveSelectedId;
-                  return (
-                    <button
-                      key={nodeId}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={`run-tl-item status-${latest.status} ${active ? "is-selected" : ""}`}
-                      onClick={() => setSelectedNodeId(nodeId)}
-                    >
-                      <span className={`run-tl-icon status-${latest.status}`} aria-hidden="true">
-                        <StatusIcon status={latest.status} size={14} />
-                      </span>
-                      <div className="run-tl-body">
-                        <div className="run-tl-top">
-                          <strong>{run.node_name}</strong>
-                          <span className="run-tl-dur">{formatDuration(nodeDur)}</span>
-                        </div>
-                        <div className="run-tl-sub">
-                          <Icon size={12} aria-hidden="true" />
-                          <span>{run.node_type.replaceAll("_", " ")}</span>
-                          <StatusPill status={latest.status} />
-                          {attempts.length > 1 && (
-                            <Badge tone="warning">{attempts.length} attempts</Badge>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              <NodeTimeline
+                groupedRuns={groupedRuns}
+                selectedNodeId={effectiveSelectedId}
+                onSelect={setSelectedNodeId}
+              />
               {lastUpdated && (
                 <div className="run-tl-footer">
                   {isLive ? "Refreshing every 2 seconds" : `Last updated ${formatTime(lastUpdated)}`}
